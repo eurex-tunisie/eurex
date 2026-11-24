@@ -28,3 +28,8 @@ Thumbs.db
 
 # --- Installer output ---
 /installer/output/
+
+# --- Local engine runtime data ---
+*.db
+*.token
+.local-engine-data/
