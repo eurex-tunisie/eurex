@@ -1,0 +1,30 @@
+# --- Dependencies ---
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# --- Build output ---
+dist/
+build/
+*.tsbuildinfo
+
+# --- Local secrets & config (never commit) ---
+.env
+.env.*
+!.env.example
+
+# --- Tool caches ---
+.wrangler/
+.cache/
+.pytest_cache/
+coverage/
+
+# --- Logs / OS ---
+*.log
+Thumbs.db
+.DS_Store
+
+# --- Installer output ---
+/installer/output/

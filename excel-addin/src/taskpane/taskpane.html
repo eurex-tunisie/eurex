@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI Accounting Auditor</title>
+    <link rel="stylesheet" href="taskpane.css" />
+    <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  </head>
+  <body>
+    <header class="pane-header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">AI</span>
+        <div>
+          <h1>AI Accounting Auditor</h1>
+          <p class="subtitle">Local-first audit of the open workbook</p>
+        </div>
+      </div>
+      <span id="host-badge" class="badge">connecting…</span>
+    </header>
+
+    <main>
+      <section class="card" id="card-action">
+        <h2>Current action</h2>
+        <p id="action-label" class="action-label">—</p>
+        <p id="action-desc" class="muted">—</p>
+      </section>
+
+      <section class="card" id="card-workbook">
+        <h2>Workbook (read in place)</h2>
+        <dl id="workbook-facts" class="facts">
+          <dt>Status</dt>
+          <dd id="workbook-status">probing…</dd>
+        </dl>
+        <div id="selection-preview" class="preview" hidden>
+          <h3>Selection preview</h3>
+          <div class="preview-scroll"><table id="preview-table"></table></div>
+        </div>
+        <div id="sheet-list" class="sheet-list" hidden>
+          <h3>Worksheets</h3>
+          <ul id="sheets"></ul>
+        </div>
+      </section>
+
+      <section class="card" id="card-actions">
+        <h2>Actions</h2>
+        <div id="action-buttons" class="action-grid"></div>
+      </section>
+
+      <section class="banner banner-safe">
+        <strong>Local-first:</strong> Phase 1 reads your open workbook directly through
+        Office.js. Nothing is uploaded, nothing is modified, and no network call leaves
+        this PC.
+      </section>
+
+      <section class="card" id="card-log">
+        <h2>Session log</h2>
+        <ul id="log" class="log"></ul>
+      </section>
+
+      <section class="card" id="card-chat">
+        <h2>Ask the AI auditor</h2>
+        <form id="chat-form" autocomplete="off">
+          <input id="chat-input" type="text" placeholder="e.g. Why is the trial balance flagged?" disabled />
+        </form>
+        <p class="muted" id="chat-note">
+          Available from Phase 2 (local FastAPI + Ollama). No fallback to cloud without
+          your explicit consent.
+        </p>
+      </section>
+    </main>
+
+    <footer>Phase 1 prototype &middot; read-only &middot; source entries are never modified</footer>
+    <script src="taskpane.js"></script>
+  </body>
+</html>

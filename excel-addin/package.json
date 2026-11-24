@@ -1,0 +1,26 @@
+{
+  "name": "ai-accounting-auditor-addin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI Accounting Auditor - Excel Office Add-in (Office.js + TypeScript). Reads the open workbook in place; never uploads files.",
+  "scripts": {
+    "build": "node esbuild.config.mjs",
+    "dev": "node esbuild.config.mjs --watch",
+    "serve": "node serve.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "manifest:validate": "office-addin-manifest validate manifest.xml",
+    "sideload": "office-addin-debugging start manifest.xml excel",
+    "sideload:stop": "office-addin-debugging stop manifest.xml excel"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/office-js": "^1.0.618",
+    "esbuild": "^0.28.2",
+    "office-addin-debugging": "^7.0.1",
+    "office-addin-dev-certs": "^3.0.1",
+    "office-addin-manifest": "^3.0.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}

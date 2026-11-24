@@ -1,0 +1,215 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  AI Accounting Auditor - Excel Add-in manifest
+  Dev URL: https://localhost:3000 (certificate from office-addin-dev-certs)
+  Every ribbon action opens the AI Assistant sidebar with ?action=<id>; the task pane
+  reads that parameter and executes the action against the OPEN workbook (in place,
+  no upload). Production URLs are swapped for Cloudflare Pages in Phase 5.
+  Version must stay >= 1.0.0.0: Microsoft's acceptance service rejects lower.
+-->
+<OfficeApp
+    xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+    xsi:type="TaskPaneApp">
+
+  <Id>1685172C-3491-4E17-B426-879B8780D7DA</Id>
+  <Version>1.0.0.0</Version>
+  <ProviderName>AI Accounting Auditor</ProviderName>
+  <DefaultLocale>en-US</DefaultLocale>
+
+  <DisplayName DefaultValue="AI Accounting Auditor"/>
+  <Description DefaultValue="In-workbook AI audit assistant. Audits the currently open workbook with a local deterministic engine, highlights suspicious cells and never uploads accounting files."/>
+  <IconUrl DefaultValue="https://localhost:3000/assets/icon-32.png"/>
+  <HighResolutionIconUrl DefaultValue="https://localhost:3000/assets/icon-80.png"/>
+  <SupportUrl DefaultValue="https://localhost:3000/"/>
+
+  <Hosts>
+    <Host Name="Workbook"/>
+  </Hosts>
+
+  <Requirements>
+    <Sets>
+      <Set Name="ExcelApi" MinVersion="1.9"/>
+    </Sets>
+  </Requirements>
+
+  <DefaultSettings>
+    <SourceLocation DefaultValue="https://localhost:3000/taskpane.html"/>
+  </DefaultSettings>
+
+  <Permissions>ReadWriteDocument</Permissions>
+
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
+                    xsi:type="VersionOverridesV1_0">
+    <Hosts>
+      <Host xsi:type="Workbook">
+        <DesktopFormFactor>
+          <ExtensionPoint xsi:type="PrimaryCommandSurface">
+            <CustomTab id="AI_Auditor_Tab">
+
+              <!-- Group 1: AI Assistant sidebar -->
+              <Group id="AI_Auditor_Group_Assistant">
+                <Label resid="R.Group.Assistant.Label"/>
+                <Icon>
+                  <bt:Image size="16" resid="R.Icon.16"/>
+                  <bt:Image size="32" resid="R.Icon.32"/>
+                  <bt:Image size="80" resid="R.Icon.80"/>
+                </Icon>
+                <Control xsi:type="Button" id="AI_Auditor_Btn_Assistant">
+                  <Label resid="R.Btn.Assistant.Label"/>
+                  <Supertip>
+                    <Title resid="R.Btn.Assistant.Label"/>
+                    <Description resid="R.Btn.Assistant.Tip"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="R.Icon.16"/>
+                    <bt:Image size="32" resid="R.Icon.32"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>AssistantPane</TaskpaneId>
+                    <SourceLocation resid="R.Url.Assistant"/>
+                  </Action>
+                </Control>
+              </Group>
+
+              <!-- Group 2: audit actions -->
+              <Group id="AI_Auditor_Group_Audit">
+                <Label resid="R.Group.Audit.Label"/>
+                <Icon>
+                  <bt:Image size="16" resid="R.Icon.16"/>
+                  <bt:Image size="32" resid="R.Icon.32"/>
+                  <bt:Image size="80" resid="R.Icon.80"/>
+                </Icon>
+                <Control xsi:type="Button" id="AI_Auditor_Btn_AuditSheet">
+                  <Label resid="R.Btn.AuditSheet.Label"/>
+                  <Supertip>
+                    <Title resid="R.Btn.AuditSheet.Label"/>
+                    <Description resid="R.Btn.AuditSheet.Tip"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="R.Icon.16"/>
+                    <bt:Image size="32" resid="R.Icon.32"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>AuditSheetPane</TaskpaneId>
+                    <SourceLocation resid="R.Url.AuditSheet"/>
+                  </Action>
+                </Control>
+                <Control xsi:type="Button" id="AI_Auditor_Btn_AuditWorkbook">
+                  <Label resid="R.Btn.AuditWorkbook.Label"/>
+                  <Supertip>
+                    <Title resid="R.Btn.AuditWorkbook.Label"/>
+                    <Description resid="R.Btn.AuditWorkbook.Tip"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="R.Icon.16"/>
+                    <bt:Image size="32" resid="R.Icon.32"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>AuditWorkbookPane</TaskpaneId>
+                    <SourceLocation resid="R.Url.AuditWorkbook"/>
+                  </Action>
+                </Control>
+                <Control xsi:type="Button" id="AI_Auditor_Btn_AnalyzeSelection">
+                  <Label resid="R.Btn.AnalyzeSelection.Label"/>
+                  <Supertip>
+                    <Title resid="R.Btn.AnalyzeSelection.Label"/>
+                    <Description resid="R.Btn.AnalyzeSelection.Tip"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="R.Icon.16"/>
+                    <bt:Image size="32" resid="R.Icon.32"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>AnalyzeSelectionPane</TaskpaneId>
+                    <SourceLocation resid="R.Url.AnalyzeSelection"/>
+                  </Action>
+                </Control>
+              </Group>
+
+              <!-- Group 3: reporting and settings -->
+              <Group id="AI_Auditor_Group_Report">
+                <Label resid="R.Group.Report.Label"/>
+                <Icon>
+                  <bt:Image size="16" resid="R.Icon.16"/>
+                  <bt:Image size="32" resid="R.Icon.32"/>
+                  <bt:Image size="80" resid="R.Icon.80"/>
+                </Icon>
+                <Control xsi:type="Button" id="AI_Auditor_Btn_Report">
+                  <Label resid="R.Btn.Report.Label"/>
+                  <Supertip>
+                    <Title resid="R.Btn.Report.Label"/>
+                    <Description resid="R.Btn.Report.Tip"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="R.Icon.16"/>
+                    <bt:Image size="32" resid="R.Icon.32"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>ReportPane</TaskpaneId>
+                    <SourceLocation resid="R.Url.Report"/>
+                  </Action>
+                </Control>
+                <Control xsi:type="Button" id="AI_Auditor_Btn_Settings">
+                  <Label resid="R.Btn.Settings.Label"/>
+                  <Supertip>
+                    <Title resid="R.Btn.Settings.Label"/>
+                    <Description resid="R.Btn.Settings.Tip"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="R.Icon.16"/>
+                    <bt:Image size="32" resid="R.Icon.32"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>SettingsPane</TaskpaneId>
+                    <SourceLocation resid="R.Url.Settings"/>
+                  </Action>
+                </Control>
+              </Group>
+            <Label resid="R.Tab.Label"/>
+            </CustomTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+    </Hosts>
+
+    <Resources>
+      <bt:Images>
+        <bt:Image id="R.Icon.16" DefaultValue="https://localhost:3000/assets/icon-16.png"/>
+        <bt:Image id="R.Icon.32" DefaultValue="https://localhost:3000/assets/icon-32.png"/>
+        <bt:Image id="R.Icon.80" DefaultValue="https://localhost:3000/assets/icon-80.png"/>
+      </bt:Images>
+      <bt:Urls>
+        <bt:Url id="R.Url.Assistant" DefaultValue="https://localhost:3000/taskpane.html?action=assistant"/>
+        <bt:Url id="R.Url.AuditSheet" DefaultValue="https://localhost:3000/taskpane.html?action=audit-sheet"/>
+        <bt:Url id="R.Url.AuditWorkbook" DefaultValue="https://localhost:3000/taskpane.html?action=audit-workbook"/>
+        <bt:Url id="R.Url.AnalyzeSelection" DefaultValue="https://localhost:3000/taskpane.html?action=analyze-selection"/>
+        <bt:Url id="R.Url.Report" DefaultValue="https://localhost:3000/taskpane.html?action=report"/>
+        <bt:Url id="R.Url.Settings" DefaultValue="https://localhost:3000/taskpane.html?action=settings"/>
+      </bt:Urls>
+      <!-- ShortStrings max 125 characters -->
+      <bt:ShortStrings>
+        <bt:String id="R.Tab.Label" DefaultValue="AI Accounting Auditor"/>
+        <bt:String id="R.Group.Assistant.Label" DefaultValue="AI Assistant"/>
+        <bt:String id="R.Group.Audit.Label" DefaultValue="Audit"/>
+        <bt:String id="R.Group.Report.Label" DefaultValue="Report &amp; Settings"/>
+        <bt:String id="R.Btn.Assistant.Label" DefaultValue="AI Assistant"/>
+        <bt:String id="R.Btn.AuditSheet.Label" DefaultValue="Audit Current Sheet"/>
+        <bt:String id="R.Btn.AuditWorkbook.Label" DefaultValue="Audit Entire Workbook"/>
+        <bt:String id="R.Btn.AnalyzeSelection.Label" DefaultValue="Analyze Selected Cells"/>
+        <bt:String id="R.Btn.Report.Label" DefaultValue="Generate Audit Report"/>
+        <bt:String id="R.Btn.Settings.Label" DefaultValue="AI Provider Settings"/>
+      </bt:ShortStrings>
+      <!-- LongStrings max 250 characters -->
+      <bt:LongStrings>
+        <bt:String id="R.Btn.Assistant.Tip" DefaultValue="Open the AI Assistant sidebar for the current workbook."/>
+        <bt:String id="R.Btn.AuditSheet.Tip" DefaultValue="Run the deterministic audit rules on the active worksheet."/>
+        <bt:String id="R.Btn.AuditWorkbook.Tip" DefaultValue="Run the deterministic audit rules on every worksheet."/>
+        <bt:String id="R.Btn.AnalyzeSelection.Tip" DefaultValue="Analyze only the current selection."/>
+        <bt:String id="R.Btn.Report.Tip" DefaultValue="Generate Excel and PDF audit reports from the last run."/>
+        <bt:String id="R.Btn.Settings.Tip" DefaultValue="Choose LOCAL / CLOUD / HYBRID routing and cloud consent options."/>
+      </bt:LongStrings>
+    </Resources>
+  </VersionOverrides>
+</OfficeApp>
