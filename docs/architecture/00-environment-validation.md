@@ -45,3 +45,12 @@ Method: every row below was produced by an actual command executed on this PC. N
 
 **PASS** — all Phase 1 prerequisites present; Phase 2 prerequisites now present after the winget install.
 Open item tracked for Phase 5: Cloudflare account swap (see constraint 4).
+
+## Post-Phase-1 update (Cloudflare account swap)
+
+- Cloudflare MCP (OAuth) is now on **Salim.ezzine@eurextunisie.com** / account
+  55d1321d8e45ed7bac839ba15d417fdd (verified via MCP ccounts_list, success=true).
+- Wrangler CLI is still on the **old** account (ezzinesalim21@gmail.com / ID
+  7923ab56e04f76467ba94aa508a8f018). Run wrangler login to align it before Phase 5.
+- No account ID, zone or hostname is hardcoded anywhere in the Phase 1 code; this remains
+  a Phase 5 concern.
