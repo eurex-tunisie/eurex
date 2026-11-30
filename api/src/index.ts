@@ -147,11 +147,17 @@ async function buildHoursPayload(env: Env, userId: string, view: string, exercic
   // (travail courant sur un dossier passe) : on les compte dans le total pour ne
   // pas les perdre, et on les expose pour affichage.
   let extraWorked = 0;
+  const extraDays: { date: string; worked_seconds: number }[] = [];
   if (exYear) {
     const yearPrefix = String(exYear);
     for (const [d, secs] of byDay) {
-      if (!String(d).startsWith(yearPrefix)) extraWorked += Number(secs) || 0;
+      if (String(d).startsWith(yearPrefix)) continue;
+      const n = Number(secs) || 0;
+      if (n <= 0) continue;
+      extraWorked += n;
+      extraDays.push({ date: String(d), worked_seconds: n });
     }
+    extraDays.sort((a, b) => a.date.localeCompare(b.date));
   }
   const totals = rows.reduce((acc, r) => ({ worked_seconds: acc.worked_seconds + r.worked_seconds, norm_seconds: acc.norm_seconds + r.norm_seconds, missing_seconds: acc.missing_seconds + r.missing_seconds, overtime_seconds: acc.overtime_seconds + r.overtime_seconds }), { worked_seconds: 0, norm_seconds: 0, missing_seconds: 0, overtime_seconds: 0 });
   if (extraWorked > 0) {
@@ -163,7 +169,7 @@ async function buildHoursPayload(env: Env, userId: string, view: string, exercic
   const surplus = Math.max(0, totals.worked_seconds - totals.norm_seconds);
   const today = mkDay(`${tY}-${pad2(tM + 1)}-${pad2(tD)}`, tY, tM, tD, true);
   const online = parseUtc(me?.last_seen_at) >= Math.floor(nowMs / 1000) - 180;
-  return { view: effView, exercice: exYear, days, months, today, totals: { ...totals, net_missing_seconds: net_missing, surplus_seconds: surplus }, online, today_dow: todayDow, extra_worked_seconds: extraWorked };
+  return { view: effView, exercice: exYear, days, months, today, totals: { ...totals, net_missing_seconds: net_missing, surplus_seconds: surplus }, online, today_dow: todayDow, extra_worked_seconds: extraWorked, extra_days: extraDays };
 }
 
 // Portee export d'une tache / d'une echeance (JSON array, NULL = toutes) vs statut export du client

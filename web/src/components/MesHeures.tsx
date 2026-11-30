@@ -59,6 +59,11 @@ export default function MesHeures({ userId, title, exercice }: { userId?: string
   const fmtDay = (d: { date: string; dow: number }) =>
     `${DAY_LABELS[d.dow]} ${d.date.slice(8, 10)}/${d.date.slice(5, 7)}`;
 
+  // Pointage fait hors de l'annee de l'exercice (ex. travail en 2026 sur un
+  // dossier 2025) : on l'affiche avec sa date reelle pour ne pas le perdre.
+  const fmtExtraDay = (date: string) =>
+    `${fmtDay({ date, dow: new Date(`${date}T00:00:00Z`).getUTCDay() })}/${date.slice(0, 4)}`;
+
   const ecartCell = (overtime: number, rest: boolean, missing: number) =>
     overtime > 0 ? <span className="text-green-600 font-semibold">+{fmtHm(overtime)}</span>
       : rest ? <span className="text-gray-300">—</span>
@@ -83,7 +88,9 @@ export default function MesHeures({ userId, title, exercice }: { userId?: string
         {/* En carte minimale : le resume du jour tient dans l'entete */}
         {min && (
           <span data-testid="heures-today-chip" className="ml-auto text-[10px] font-bold text-gray-600 bg-gray-100 px-2 py-0.5 rounded-full">
-            Aujourd'hui {fmtHm(hours.today.worked_seconds)}{hours.today.rest ? ' · repos' : ` / ${fmtHm(hours.today.norm_seconds)}`}
+            {exercice && hours.view === 'year'
+              ? `${totalsLabel} ${fmtHm(hours.totals.worked_seconds)} / ${fmtHm(hours.totals.norm_seconds)}`
+              : <>Aujourd'hui {fmtHm(hours.today.worked_seconds)}{hours.today.rest ? ' · repos' : ` / ${fmtHm(hours.today.norm_seconds)}`}</>}
           </span>
         )}
         {/* Onglets de periode : jours / mois / annee */}
@@ -214,17 +221,38 @@ export default function MesHeures({ userId, title, exercice }: { userId?: string
         </thead>
         <tbody>
           {view === 'year'
-            ? (hours.months || []).map(m => (
-                <tr key={m.month} className={`border-b border-gray-50 ${m.is_current ? 'bg-purple-50/50 font-semibold' : ''}`}>
-                  <td className="py-1.5 text-gray-600">
-                    {MONTH_LABELS[m.month - 1]}
-                    {m.is_current && <span className="text-purple-500 ml-1">· en cours</span>}
-                  </td>
-                  <td className="py-1.5 text-right text-gray-700">{fmtHm(m.worked_seconds)}</td>
-                  <td className="py-1.5 text-right text-gray-600">{fmtHm(m.norm_seconds)}</td>
-                  <td className="py-1.5 text-right">{ecartCell(m.overtime_seconds, false, m.missing_seconds)}</td>
-                </tr>
-              ))
+            ? (
+              <>
+                {(hours.months || []).map(m => (
+                  <tr key={m.month} className={`border-b border-gray-50 ${m.is_current ? 'bg-purple-50/50 font-semibold' : ''}`}>
+                    <td className="py-1.5 text-gray-600">
+                      {MONTH_LABELS[m.month - 1]}
+                      {m.is_current && <span className="text-purple-500 ml-1">· en cours</span>}
+                    </td>
+                    <td className="py-1.5 text-right text-gray-700">{fmtHm(m.worked_seconds)}</td>
+                    <td className="py-1.5 text-right text-gray-600">{fmtHm(m.norm_seconds)}</td>
+                    <td className="py-1.5 text-right">{ecartCell(m.overtime_seconds, false, m.missing_seconds)}</td>
+                  </tr>
+                ))}
+                {(hours.extra_days || []).map(d => (
+                  <tr key={`extra-${d.date}`} className="border-b border-gray-50 bg-amber-50/50">
+                    <td className="py-1.5 text-amber-700">
+                      {fmtExtraDay(d.date)}
+                      <span className="ml-1 text-[10px] font-semibold">· hors période</span>
+                    </td>
+                    <td className="py-1.5 text-right text-amber-700 font-semibold">{fmtHm(d.worked_seconds)}</td>
+                    <td className="py-1.5 text-right text-gray-400">—</td>
+                    <td className="py-1.5 text-right text-amber-600 font-semibold">+{fmtHm(d.worked_seconds)}</td>
+                  </tr>
+                ))}
+                {!hours.extra_days?.length && (hours.extra_worked_seconds || 0) > 0 && (
+                  <tr className="border-b border-gray-50 bg-amber-50/50">
+                    <td className="py-1.5 text-amber-700" colSpan={3}>Hors période</td>
+                    <td className="py-1.5 text-right text-amber-600 font-semibold">+{fmtHm(hours.extra_worked_seconds)}</td>
+                  </tr>
+                )}
+              </>
+            )
             : hours.days.map(d => (
                 <tr key={d.date} className={`border-b border-gray-50 ${d.is_today ? 'bg-purple-50/50 font-semibold' : ''}`}>
                   <td className="py-1.5 text-gray-600">

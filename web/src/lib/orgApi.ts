@@ -170,6 +170,7 @@ export interface OrgMyHours {
   online: boolean;
   today_dow: number;
   extra_worked_seconds?: number;
+  extra_days?: { date: string; worked_seconds: number }[];
 }
 
 export interface OrgTask {
