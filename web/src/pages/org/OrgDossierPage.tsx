@@ -313,6 +313,16 @@ export default function OrgDossierPage() {
     return () => clearInterval(iv);
   }, [dossier?.running_timers?.length]);
 
+  // Compteur live : sans ce tick, "Depuis" reste fige a 00:00:00 car timerNow
+  // n'etait initialise qu'une seule fois, au montage de la page.
+  const myTimerRunning = (dossier?.running_timers || []).some(r => r.user_id === state.user?.id);
+  useEffect(() => {
+    if (!myTimerRunning) return;
+    setTimerNow(Date.now());
+    const iv = setInterval(() => setTimerNow(Date.now()), 1000);
+    return () => clearInterval(iv);
+  }, [myTimerRunning]);
+
   const loadTimeline = async () => {
     if (!id) return;
     try {
