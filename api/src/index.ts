@@ -83,9 +83,11 @@ async function buildHoursPayload(env: Env, userId: string, view: string, exercic
   // Exercice passe : on affiche l'annee complete des 12 mois (vues days/month sans objet)
   const effView = exYear && exYear !== curYear ? 'year' : view;
   // Heures pointees groupees par jour local TN (UTC+1) — fenetre 400j pour la vue annee
-  // Exercice filtre : bornes explicites annee (les pointages d'un exercice passe sortent de la fenetre glissante)
+  // Exercice filtre : on garde les pointages du dossier de cet exercice ET ceux
+  // faits pendant l'annee (meme sur un dossier d'un autre exercice), pour que le
+  // travail 2026 sur un dossier 2025 apparaisse aussi dans la vue 2026.
   const { results: dayRows } = exYear
-    ? await env.DB.prepare(`SELECT d, COALESCE(SUM(secs),0) AS secs FROM (SELECT date(datetime(te.started_at, '+60 minutes')) AS d, te.duration_seconds AS secs FROM org_time_entries te JOIN org_dossiers dd ON te.dossier_id = dd.id WHERE te.user_id = ? AND te.stopped_at IS NOT NULL AND dd.exercice = ? UNION ALL SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND strftime('%Y', datetime(started_at, '+60 minutes')) = ?) GROUP BY d`).bind(userId, exYear, userId, String(exYear)).all()
+    ? await env.DB.prepare(`SELECT d, COALESCE(SUM(secs),0) AS secs FROM (SELECT date(datetime(te.started_at, '+60 minutes')) AS d, te.duration_seconds AS secs FROM org_time_entries te JOIN org_dossiers dd ON te.dossier_id = dd.id WHERE te.user_id = ? AND te.stopped_at IS NOT NULL AND (dd.exercice = ? OR strftime('%Y', datetime(te.started_at, '+60 minutes')) = ?) UNION ALL SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND strftime('%Y', datetime(started_at, '+60 minutes')) = ?) GROUP BY d`).bind(userId, exYear, String(exYear), userId, String(exYear)).all()
     : await env.DB.prepare(`SELECT d, COALESCE(SUM(secs),0) AS secs FROM (SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs FROM org_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND started_at >= datetime('now', '-400 days') UNION ALL SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND started_at >= datetime('now', '-400 days')) GROUP BY d`).bind(userId, userId).all();
   const byDay = new Map((dayRows as any[]).map(r => [String(r.d), Number(r.secs) || 0]));
   // Chrono en cours : ajoute au jour TN courant
