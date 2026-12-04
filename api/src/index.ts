@@ -86,9 +86,10 @@ async function buildHoursPayload(env: Env, userId: string, view: string, exercic
   // Exercice filtre : on garde les pointages du dossier de cet exercice ET ceux
   // faits pendant l'annee (meme sur un dossier d'un autre exercice), pour que le
   // travail 2026 sur un dossier 2025 apparaisse aussi dans la vue 2026.
+  const windowDays = view === 'all' ? '-2000 days' : '-400 days';
   const { results: dayRows } = exYear
     ? await env.DB.prepare(`SELECT d, COALESCE(SUM(secs),0) AS secs FROM (SELECT date(datetime(te.started_at, '+60 minutes')) AS d, te.duration_seconds AS secs FROM org_time_entries te JOIN org_dossiers dd ON te.dossier_id = dd.id WHERE te.user_id = ? AND te.stopped_at IS NOT NULL AND (dd.exercice = ? OR strftime('%Y', datetime(te.started_at, '+60 minutes')) = ?) UNION ALL SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND strftime('%Y', datetime(started_at, '+60 minutes')) = ?) GROUP BY d`).bind(userId, exYear, String(exYear), userId, String(exYear)).all()
-    : await env.DB.prepare(`SELECT d, COALESCE(SUM(secs),0) AS secs FROM (SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs FROM org_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND started_at >= datetime('now', '-400 days') UNION ALL SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND started_at >= datetime('now', '-400 days')) GROUP BY d`).bind(userId, userId).all();
+    : await env.DB.prepare(`SELECT d, COALESCE(SUM(secs),0) AS secs FROM (SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs FROM org_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND started_at >= datetime('now', '${windowDays}') UNION ALL SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND started_at >= datetime('now', '${windowDays}')) GROUP BY d`).bind(userId, userId).all();
   const byDay = new Map((dayRows as any[]).map(r => [String(r.d), Number(r.secs) || 0]));
   // Chrono en cours : ajoute au jour TN courant
   const runningDossier = await env.DB.prepare('SELECT started_at FROM org_time_entries WHERE user_id = ? AND stopped_at IS NULL').bind(userId).first() as any;
@@ -141,6 +142,19 @@ async function buildHoursPayload(env: Env, userId: string, view: string, exercic
   } else if (effView === 'month') {
     // Mois en cours : un rang par jour (1..aujourd'hui)
     for (let d = 1; d <= tD; d++) days.push(mkDay(`${tY}-${pad2(tM + 1)}-${pad2(d)}`, tY, tM, d, d === tD));
+  } else if (effView === 'all') {
+    // Historique complet : toutes les dates du premier jour pointé jusqu'à aujourd'hui.
+    const allDates = [...byDay.keys()].filter(d => /^\d{4}-\d{2}-\d{2}$/.test(String(d))).sort();
+    const first = allDates[0] || todayKey;
+    const start = new Date(`${first}T00:00:00Z`);
+    const end = new Date(`${todayKey}T00:00:00Z`);
+    for (let cur = new Date(start); cur <= end; cur = new Date(cur.getTime() + 86400000)) {
+      const ds = cur.toISOString().slice(0, 10);
+      const y = cur.getUTCFullYear();
+      const m = cur.getUTCMonth();
+      const d = cur.getUTCDate();
+      days.push(mkDay(ds, y, m, d, ds === todayKey));
+    }
   } else {
     // 7 derniers jours glissants (jour courant en dernier)
     for (let i = 6; i >= 0; i--) {
@@ -4579,6 +4593,37 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
           verify_left_hours: t.verify_due_at ? Math.round(((Date.parse(String(t.verify_due_at).replace(' ', 'T') + 'Z') - Date.now()) / 3600000) * 10) / 10 : null,
         }));
         return json({ tasks });
+      }
+
+      // --- ORG: DETAIL HEURES D'UN JOUR (expert/manager) — historique complet par jour ---
+      const orgCompHoursDayMatch = path.match(/^\/api\/org\/comptables\/([^/]+)\/hours\/day$/);
+      if (orgCompHoursDayMatch && method === 'GET') {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        if (!isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert' }, 403);
+        const target = await env.DB.prepare('SELECT id, full_name FROM org_users WHERE id = ? AND organization_id = ?').bind(orgCompHoursDayMatch[1], user.organization_id).first() as any;
+        if (!target) return json({ error: 'Comptable introuvable' }, 404);
+        const date = String(new URL(request.url).searchParams.get('date') || '').trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: 'Date invalide (YYYY-MM-DD)' }, 400);
+        const { results: taskEntries } = await env.DB.prepare(
+          `SELECT te.id, te.started_at, te.stopped_at, te.duration_seconds, te.note, te.task_id,
+                  COALESCE(t.label, 'Tâche supprimée') as task_label, c.name as client_name, d.exercice
+           FROM org_time_entries te
+           LEFT JOIN org_tasks t ON t.id = te.task_id
+           LEFT JOIN org_dossiers d ON d.id = te.dossier_id
+           LEFT JOIN org_clients c ON c.id = d.client_id
+           WHERE te.user_id = ? AND te.stopped_at IS NOT NULL
+             AND date(datetime(te.started_at, '+60 minutes')) = ?
+           ORDER BY te.started_at ASC`
+        ).bind(target.id, date).all();
+        const { results: internalEntries } = await env.DB.prepare(
+          `SELECT id, started_at, stopped_at, duration_seconds, note, category
+           FROM org_internal_time_entries
+           WHERE user_id = ? AND stopped_at IS NOT NULL
+             AND date(datetime(started_at, '+60 minutes')) = ?
+           ORDER BY started_at ASC`
+        ).bind(target.id, date).all();
+        return json({ user: { id: target.id, full_name: target.full_name }, date, task_entries: taskEntries, internal_entries: internalEntries });
       }
 
       // --- ORG: HEURES D'UN COMPTABLE (expert/manager) — fiche comptable, memes vues ---

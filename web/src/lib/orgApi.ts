@@ -476,12 +476,15 @@ export const orgApi = {
     req<any>(`/org/dossiers/${dossierId}/tasks/${taskId}/collaborators`, { method: 'POST', body: JSON.stringify({ user_id: userId }) }),
   removeCollaborator: (dossierId: string, taskId: string, userId: string) =>
     req<{ ok: boolean; grant_revoked: boolean }>(`/org/dossiers/${dossierId}/tasks/${taskId}/collaborators/${userId}`, { method: 'DELETE' }),
-  // Mes heures : vues jours (7j) / mois / annee (realise vs norme 8h30) — exercice optionnel
-  getMyHours: (view: 'days' | 'month' | 'year' = 'days', exercice?: number | null) =>
+  // Mes heures : vues jours (7j) / mois / annee / historique complet — exercice optionnel
+  getMyHours: (view: 'days' | 'month' | 'year' | 'all' = 'days', exercice?: number | null) =>
     req<OrgMyHours>(`/org/me/hours?view=${view}${exercice ? `&exercice=${exercice}` : ''}`),
   // Heures d'un comptable (expert) — fiche comptable, memes vues
-  getComptableHours: (userId: string, view: 'days' | 'month' | 'year' = 'days', exercice?: number | null) =>
+  getComptableHours: (userId: string, view: 'days' | 'month' | 'year' | 'all' = 'days', exercice?: number | null) =>
     req<OrgMyHours>(`/org/comptables/${userId}/hours?view=${view}${exercice ? `&exercice=${exercice}` : ''}`),
+  // Détail des heures d'un jour (expert) — historique complet jour par jour
+  getComptableHoursDay: (userId: string, date: string) =>
+    req<{ user: { id: string; full_name: string }; date: string; task_entries: any[]; internal_entries: any[] }>(`/org/comptables/${userId}/hours/day?date=${encodeURIComponent(date)}`),
 
   // Export CSV des heures (CSV « ; » + BOM) : mes heures (comptable) / tout le cabinet ou un comptable (expert)
   exportHoursCsv: (opts: { exercice?: number | null; user_id?: string; dossier_id?: string; year?: number; month?: number } = {}) => {

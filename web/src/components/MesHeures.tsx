@@ -6,7 +6,7 @@ import { useCardMin } from '../lib/useCardMin';
 
 const DAY_LABELS = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
 const MONTH_LABELS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
-type View = 'days' | 'month' | 'year';
+type View = 'days' | 'month' | 'year' | 'all';
 
 // Mes heures : realise vs norme 8h30 (lun-ven), repos sam-dim, depassement (+XhYY)
 // et solde net de semaine (rattrapage : le depassement d'un jour compense le ghyeb d'un autre).
@@ -18,6 +18,9 @@ export default function MesHeures({ userId, title, exercice }: { userId?: string
   const [view, setView] = useState<View>('days');
   const [hours, setHours] = useState<OrgMyHours | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [dayDetail, setDayDetail] = useState<any | null>(null);
+  const [dayLoading, setDayLoading] = useState(false);
   const { min, toggleMin } = useCardMin('eurex_heures_min');
 
   // Export CSV des heures (même périmètre que la carte : moi, ou ce comptable si userId)
@@ -37,7 +40,22 @@ export default function MesHeures({ userId, title, exercice }: { userId?: string
       setHours(h);
     }).catch(() => {});
 
-  useEffect(() => { fetchHours(view); }, [view, userId, exercice]);
+  useEffect(() => { fetchHours(view); setSelectedDay(null); setDayDetail(null); }, [view, userId, exercice]);
+
+  const openDay = async (date: string) => {
+    if (!userId) return;
+    if (selectedDay === date) { setSelectedDay(null); setDayDetail(null); return; }
+    setSelectedDay(date);
+    setDayLoading(true);
+    try {
+      const d = await orgApi.getComptableHoursDay(userId, date);
+      setDayDetail(d);
+    } catch {
+      setDayDetail({ error: 'Impossible de charger le détail.' });
+    } finally {
+      setDayLoading(false);
+    }
+  };
 
   useEffect(() => {
     const tick = () => { if (!document.hidden) fetchHours(view); };
@@ -54,6 +72,7 @@ export default function MesHeures({ userId, title, exercice }: { userId?: string
   const totalsLabel = !hours ? ''
     : view === 'days' ? 'Semaine (7 jours)'
     : view === 'month' ? `Mois (au ${hours.today.date.slice(8, 10)}/${hours.today.date.slice(5, 7)})`
+    : view === 'all' ? 'Historique complet'
     : `Année ${hours.today.date.slice(0, 4)}`;
 
   const fmtDay = (d: { date: string; dow: number }) =>
@@ -100,6 +119,7 @@ export default function MesHeures({ userId, title, exercice }: { userId?: string
             { key: 'days' as View, label: 'Jours (7j)' },
             { key: 'month' as View, label: 'Mois' },
             { key: 'year' as View, label: 'Année' },
+            { key: 'all' as View, label: 'Historique' },
           ]).map(tab => (
             <button
               key={tab.key}
@@ -253,11 +273,15 @@ export default function MesHeures({ userId, title, exercice }: { userId?: string
                 )}
               </>
             )
-            : hours.days.map(d => (
-                <tr key={d.date} className={`border-b border-gray-50 ${d.is_today ? 'bg-purple-50/50 font-semibold' : ''}`}>
+            : (view === 'all' ? [...hours.days].reverse() : hours.days).map(d => (
+                <tr key={d.date}
+                  className={`border-b border-gray-50 ${d.is_today ? 'bg-purple-50/50 font-semibold' : ''} ${userId ? 'cursor-pointer hover:bg-indigo-50/40' : ''} ${selectedDay === d.date ? 'bg-indigo-50' : ''}`}
+                  onClick={() => userId && openDay(d.date)}
+                  title={userId ? 'Cliquer pour voir le détail des heures' : undefined}>
                   <td className="py-1.5 text-gray-600">
                     {fmtDay(d)}
                     {d.is_today && <span className="text-purple-500 ml-1">· aujourd'hui</span>}
+                    {userId && <span className="text-gray-300 ml-1">▸</span>}
                   </td>
                   <td className="py-1.5 text-right text-gray-700">{fmtHm(d.worked_seconds)}</td>
                   <td className="py-1.5 text-right">
@@ -268,6 +292,50 @@ export default function MesHeures({ userId, title, exercice }: { userId?: string
               ))}
         </tbody>
       </table>
+      {userId && selectedDay && (
+        <div className="mt-3 border-t border-gray-100 pt-3" data-testid="heures-day-detail">
+          <div className="text-xs font-semibold text-gray-700 mb-2">Détail du {selectedDay}{dayDetail?.user?.full_name ? ` — ${dayDetail.user.full_name}` : ''}</div>
+          {dayLoading && <div className="text-xs text-gray-400">Chargement…</div>}
+          {!dayLoading && dayDetail?.error && <div className="text-xs text-red-500">{dayDetail.error}</div>}
+          {!dayLoading && dayDetail && !dayDetail.error && (
+            <div className="space-y-2">
+              <div>
+                <div className="text-[11px] font-medium text-gray-500 mb-1">Tâches / dossiers</div>
+                {(dayDetail.task_entries || []).length === 0 ? (
+                  <div className="text-xs text-gray-400">Aucune entrée tâche.</div>
+                ) : (
+                  <div className="space-y-1">
+                    {(dayDetail.task_entries || []).map((e: any) => (
+                      <div key={e.id} className="text-xs bg-gray-50 rounded px-2 py-1 flex flex-wrap gap-x-2 gap-y-0.5">
+                        <span className="font-medium text-gray-700">{e.task_label || 'Tâche'}</span>
+                        <span className="text-gray-500">{e.client_name || ''}{e.exercice ? ` (${e.exercice})` : ''}</span>
+                        <span className="ml-auto text-gray-600">{fmtHm(e.duration_seconds)}</span>
+                        {e.note && <span className="w-full text-gray-400">Note: {e.note}</span>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div>
+                <div className="text-[11px] font-medium text-gray-500 mb-1">Temps interne</div>
+                {(dayDetail.internal_entries || []).length === 0 ? (
+                  <div className="text-xs text-gray-400">Aucune entrée interne.</div>
+                ) : (
+                  <div className="space-y-1">
+                    {(dayDetail.internal_entries || []).map((e: any) => (
+                      <div key={e.id} className="text-xs bg-amber-50/50 rounded px-2 py-1 flex flex-wrap gap-x-2 gap-y-0.5">
+                        <span className="font-medium text-gray-700">{e.category || 'Interne'}</span>
+                        <span className="ml-auto text-gray-600">{fmtHm(e.duration_seconds)}</span>
+                        {e.note && <span className="w-full text-gray-400">Note: {e.note}</span>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
       </>
       )}
     </div>
