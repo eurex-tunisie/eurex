@@ -33,7 +33,7 @@ export default function ActiviteComptables({ annee }: { annee?: number }) {
         <div>
           <h2 className="cf-section-title">👥 Activité des comptables — {data.annee}</h2>
           <p className="cf-section-sub">
-            Créés / réalisés (avec PDF) et temps estimé : création → dernière pièce ou reçu.
+            Créés / réalisés (reçus déposés) et temps estimé : création → dernière activité.
           </p>
         </div>
         <div className="cf-toolbar">
@@ -43,18 +43,14 @@ export default function ActiviteComptables({ annee }: { annee?: number }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4">
         <div className="rounded-xl bg-blue-50/70 border border-blue-100 p-3">
-          <div className="text-xs cf-muted">PDF / reçus déposés</div>
+          <div className="text-xs cf-muted">Reçus déposés</div>
           <div className="text-xl font-bold text-blue-800">{data.total.realises}</div>
         </div>
         <div className="rounded-xl bg-green-50/70 border border-green-100 p-3">
           <div className="text-xs cf-muted">Dossiers créés</div>
           <div className="text-xl font-bold text-green-800">{data.total.dossiers_crees}</div>
-        </div>
-        <div className="rounded-xl bg-violet-50/70 border border-violet-100 p-3">
-          <div className="text-xs cf-muted">Temps total estimé</div>
-          <div className="text-xl font-bold text-violet-800">{formatDuree(data.total.minutes)}</div>
         </div>
       </div>
 

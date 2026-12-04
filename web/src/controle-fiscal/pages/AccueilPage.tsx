@@ -202,9 +202,9 @@ export default function AccueilPage() {
         <div className="cf-card p-5 mb-4">
           <div className="cf-page-head mb-4">
             <div>
-              <h2 className="cf-section-title">🎯 Objectifs {annee} — Dossiers créés</h2>
+              <h2 className="cf-section-title">🎯 Objectifs {annee} — Documents déposés</h2>
               <p className="cf-section-sub">
-                Objectif total = objectif annuel × nombre de sociétés ; le « réalisé » compte les dossiers créés.
+                Objectif total = objectif annuel × nombre de sociétés ; le « réalisé » compte les reçus enregistrés (PDF ou chemin réseau).
               </p>
             </div>
             <Link to="/objectifs" className="cf-btn cf-btn-soft cf-btn-sm">
@@ -245,7 +245,7 @@ export default function AccueilPage() {
             </h2>
             <p className="cf-section-sub">
               {isAdmin ? 'Expert : tous les dossiers de l’année.' : 'Comptable : vos dossiers attribués.'}{' '}
-              Chaque dossier montre son avancement (PDF déposés / objectif) et tous ses détails.
+              Chaque dossier montre son avancement (reçus déposés / objectif) et tous ses détails.
             </p>
           </div>
           <div className="cf-toolbar">
@@ -293,12 +293,12 @@ export default function AccueilPage() {
                       <span className="cf-badge cf-badge-gray">— sans objectif</span>
                     ) : (
                       <span className={a.termine ? 'text-green-700 font-bold' : 'font-semibold cf-muted'}>
-                        {a.realise} / {a.objectif} PDF · {a.pourcent}%
+                        {a.realise} / {a.objectif} reçu(s) · {a.pourcent}%
                       </span>
                     )}
                   </div>
                   {a.sansObjectif ? (
-                    <div className="text-xs cf-muted">Objectif 0 — suivi libre des PDF déposés.</div>
+                    <div className="text-xs cf-muted">Objectif 0 — suivi libre des reçus déposés.</div>
                   ) : (
                     <div className={`cf-progress ${a.termine ? 'is-done' : ''}`}>
                       <span style={{ width: `${a.pourcent}%` }} />
@@ -309,7 +309,7 @@ export default function AccueilPage() {
                 <div className="cf-dossier-details">
                   <div><span>Réf.</span><b>{d.reference || '—'}</b></div>
                   <div><span>📎 Pièces</span><b>{d.nb_pieces || 0}</b></div>
-                  <div><span>🧾 Reçus</span><b>{d.nb_recues || 0} <small>({d.nb_recues_pdf || 0} PDF)</small></b></div>
+                  <div><span>🧾 Reçus</span><b>{d.nb_recues || 0}</b></div>
                   <div title={`${d.duree_minutes || 0} min`}><span>⏱ Temps</span><b>{formatDuree(d.duree_minutes || 0)}</b></div>
                   <div><span>📅 Créé le</span><b>{formatDate(d.created_at)}</b></div>
                 </div>

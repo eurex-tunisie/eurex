@@ -1,5 +1,5 @@
-// Avancement d’un dossier : PDF déposés / objectif de la société pour ce type.
-// Un « réalisé » = pièce PDF ou PDF de reçu déposé dans l’année.
+// Avancement d’un dossier : reçus RCUE enregistrés / objectif de la société pour ce type.
+// Un « réalisé » = reçu RCUE enregistré dans l’année (avec ou sans PDF, avec ou sans chemin réseau).
 export const OBJECTIFS_DEFAUT: Record<string, number> = {
   DMI: 12,
   AP: 3,
@@ -10,8 +10,7 @@ export const OBJECTIFS_DEFAUT: Record<string, number> = {
 export interface DossierAvancement {
   societe_id: string;
   type_travail: string;
-  nb_pieces?: number;
-  nb_recues_pdf?: number;
+  nb_recues?: number;
 }
 
 export interface Avancement {
@@ -32,7 +31,8 @@ export function avancementDossier(
     objectifs[cleObjectif(dossier.societe_id, dossier.type_travail)] ??
     OBJECTIFS_DEFAUT[dossier.type_travail] ??
     0;
-  const realise = Number(dossier.nb_pieces || 0) + Number(dossier.nb_recues_pdf || 0);
+  // Un reçu enregistré compte 1 (avec ou sans PDF, avec ou sans chemin réseau).
+  const realise = Number(dossier.nb_recues || 0);
   const sansObjectif = objectif <= 0;
   const pourcent = sansObjectif ? 0 : Math.min(100, Math.round((realise / objectif) * 100));
   return { objectif, realise, pourcent, sansObjectif, termine: !sansObjectif && realise >= objectif };

@@ -42,6 +42,7 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [piecePath, setPiecePath] = useState(NETWORK_ROOT);
   const [recuePath, setRecuePath] = useState(NETWORK_ROOT);
+  const [editingRecueId, setEditingRecueId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -49,6 +50,7 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
 
   const loadDossier = async (id: string) => {
     setSelectedId(id);
+    setEditingRecueId(null);
     setError('');
     const [p, r, t] = await Promise.all([
       authFetch(`${API_URL}/api/travaux/${id}/pieces`),
@@ -124,6 +126,8 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
   const uploadPiece = async (file: File) => {
     if (!selectedId) return;
     if (file.size > 700 * 1024) { setError('PDF trop volumineux (max 700KB).'); return; }
+    // Fenetre ouverte des le clic : sinon le navigateur bloque l'ouverture apres l'upload.
+    const win = window.open('', '_blank');
     setBusy(true); setError(''); setSuccess('');
     const fd = new FormData();
     fd.append('file', file); fd.append('label', file.name);
@@ -131,16 +135,21 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
     try {
       const res = await authFetch(`${API_URL}/api/travaux/${selectedId}/pieces`, { method: 'POST', body: fd });
       if (!res.ok) throw new Error((await res.json()).error || 'Erreur');
+      const created = await res.json();
       setPieces(await (await authFetch(`${API_URL}/api/travaux/${selectedId}/pieces`)).json());
       await loadTravaux();
       setPiecePath(NETWORK_ROOT);
-      setSuccess('PDF ajouté et enregistré dans l’Audit avec votre nom et son chemin réseau.');
-    } catch (e: any) { setError(e.message || 'Erreur'); }
+      setSuccess('PDF ajouté, enregistré dans l’Audit et ouvert automatiquement.');
+      if (created?.id) await viewPdf(`${API_URL}/api/pieces/${created.id}/download`, win);
+      else win?.close();
+    } catch (e: any) { win?.close(); setError(e.message || 'Erreur'); }
     finally { setBusy(false); }
   };
 
   const addRecue = async () => {
     if (!selectedId || !recue.numero_recu) { setError('Numéro de reçu requis.'); return; }
+    // Si un PDF est joint, ouvrir l'onglet des maintenant (anti-popup).
+    const win = pdfFile ? window.open('', '_blank') : null;
     setBusy(true); setError(''); setSuccess('');
     const fd = new FormData();
     fd.append('numero_recu', recue.numero_recu);
@@ -152,12 +161,59 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
     try {
       const res = await authFetch(`${API_URL}/api/travaux/${selectedId}/recues`, { method: 'POST', body: fd });
       if (!res.ok) throw new Error((await res.json()).error || 'Erreur');
-      setRecue(emptyRecue); setPdfFile(null); setRecuePath(NETWORK_ROOT);
+      const created = await res.json();
+      setRecue(emptyRecue); setPdfFile(null); setRecuePath(NETWORK_ROOT); setEditingRecueId(null);
       setRecues(await (await authFetch(`${API_URL}/api/travaux/${selectedId}/recues`)).json());
       await loadTravaux();
-      setSuccess('Reçu ajouté et enregistré dans l’Audit avec votre nom et son chemin réseau.');
-    } catch (e: any) { setError(e.message || 'Erreur'); }
+      setSuccess(`Reçu ajouté et enregistré dans l’Audit avec votre nom${pdfFile ? ' — PDF ouvert automatiquement' : ''}.`);
+      if (win && created?.id) await viewPdf(`${API_URL}/api/recues/${created.id}/pdf`, win);
+      else win?.close();
+    } catch (e: any) { win?.close(); setError(e.message || 'Erreur'); }
     finally { setBusy(false); }
+  };
+
+  // Demarrer l'edition d'un reçu existant (RCUE).
+  const startEditRecue = (r: Recue) => {
+    setEditingRecueId(r.id);
+    setRecue({
+      numero_recu: r.numero_recu ?? '',
+      montant: r.montant != null ? String(r.montant) : '',
+      date_recu: r.date_recu || '',
+      description: r.description || ''
+    });
+    setRecuePath(r.local_path || NETWORK_ROOT);
+    setError(''); setSuccess('');
+  };
+
+  // Mise a jour d'un reçu (RCUE) : numero, montant, date, description, chemin.
+  const updateRecue = async () => {
+    if (!selectedId || !editingRecueId || !recue.numero_recu) { setError('Numéro de reçu requis.'); return; }
+    const res = await authFetch(`${API_URL}/api/recues/${editingRecueId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        numero_recu: recue.numero_recu,
+        montant: recue.montant ? Number(recue.montant) : null,
+        date_recu: recue.date_recu || null,
+        description: recue.description || null,
+        local_path: normalizeLocalPath(recuePath) || null
+      })
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Erreur');
+    setRecues(await (await authFetch(`${API_URL}/api/travaux/${selectedId}/recues`)).json());
+    await loadTravaux();
+    setEditingRecueId(null);
+    setSuccess('Reçu mis à jour.');
+  };
+
+  // Suppression d'un reçu (RCUE).
+  const deleteRecue = async (r: Recue) => {
+    const res = await authFetch(`${API_URL}/api/recues/${r.id}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Erreur');
+    setRecues(await (await authFetch(`${API_URL}/api/travaux/${selectedId}/recues`)).json());
+    await loadTravaux();
+    if (editingRecueId === r.id) setEditingRecueId(null);
+    setSuccess('Reçu supprimé.');
   };
 
   // Completer / corriger le chemin reseau d'un document deja depose.
@@ -201,9 +257,9 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
   };
 
   // Ouvre le PDF dans un nouvel onglet (lecture) au lieu de le telecharger.
-  // La fenetre est ouverte avant l'appel reseau pour eviter le blocage de popup.
-  const viewPdf = async (url: string) => {
-    const win = window.open('', '_blank');
+  // `preOpened` : fenetre deja ouverte au moment du clic (sinon le navigateur bloque).
+  const viewPdf = async (url: string, preOpened?: Window | null) => {
+    const win = preOpened ?? window.open('', '_blank');
     const res = await authFetch(url);
     if (!res.ok) {
       win?.close();
@@ -467,8 +523,8 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
                     onChange={e => setPdfFile(e.target.files?.[0] || null)}
                     className="block w-full text-xs" />
                 </div>
-                <button onClick={addRecue} disabled={busy} className="cf-btn cf-btn-success cf-btn-block mb-3">
-                  {busy ? 'En cours...' : 'Ajouter le reçu →'}
+                <button onClick={editingRecueId ? updateRecue : addRecue} disabled={busy} className="cf-btn cf-btn-success cf-btn-block mb-3">
+                  {busy ? 'En cours...' : editingRecueId ? 'Mettre à jour le reçu →' : 'Ajouter le reçu →'}
                 </button>
                 <div className="space-y-2 max-h-[300px] overflow-y-auto">
                   {recues.map(r => (
@@ -497,6 +553,10 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5">
+                        <button onClick={() => startEditRecue(r)} disabled={busy}
+                          className="cf-btn cf-btn-ghost cf-btn-sm whitespace-nowrap">✏️ Modifier</button>
+                        <button onClick={() => deleteRecue(r)} disabled={busy}
+                          className="cf-btn cf-btn-ghost cf-btn-sm whitespace-nowrap">🗑️ Supprimer</button>
                         {r.pdf_id && (
                           <button onClick={() => viewPdf(`${API_URL}/api/recues/${r.id}/pdf`)}
                             className="cf-btn cf-btn-success cf-btn-sm whitespace-nowrap">👁 Ouvrir</button>
