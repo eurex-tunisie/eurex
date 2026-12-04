@@ -201,12 +201,19 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
   };
 
   // Ouvre le PDF dans un nouvel onglet (lecture) au lieu de le telecharger.
+  // La fenetre est ouverte avant l'appel reseau pour eviter le blocage de popup.
   const viewPdf = async (url: string) => {
+    const win = window.open('', '_blank');
     const res = await authFetch(url);
-    if (!res.ok) { setError('Ouverture impossible'); return; }
+    if (!res.ok) {
+      win?.close();
+      setError('Ouverture impossible');
+      return;
+    }
     const blob = await res.blob();
     const objectUrl = URL.createObjectURL(blob);
-    window.open(objectUrl, '_blank', 'noopener');
+    if (win) win.location.href = objectUrl;
+    else window.open(objectUrl, '_blank', 'noopener');
     setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
   };
 
