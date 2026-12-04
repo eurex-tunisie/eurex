@@ -13,6 +13,7 @@ import AchatsDossierPage from './pages/achats/AchatsDossierPage';
 import OrgLayout from './pages/org/OrgLayout';
 import OrgPortailClient from './pages/org/OrgPortailClient';
 import QuotaIndicator from './components/QuotaIndicator';
+import ControleFiscalDrawer from './controle-fiscal/ControleFiscalDrawer';
 import { OrgAuthProvider, useOrgAuth } from './lib/orgAuth';
 import { getLang, setLang, onLangChange, initLang, t } from './lib/orgI18n';
 import { Building2, LayoutDashboard, Settings, LogOut, Globe } from 'lucide-react';
@@ -113,6 +114,8 @@ export default function App() {
   const onCabinet = path.startsWith('/cabinet');
   // Portail client public : page autonome, sans nav ni footer internes
   const onPortail = path.startsWith('/portail');
+  // CONTROLE FISCAL : module integre, ouvert par un onglet lateral (pas dans le menu).
+  const [cfOpen, setCfOpen] = useState(false);
 
   return (
     <OrgAuthProvider>
@@ -147,6 +150,13 @@ export default function App() {
               <span>Created by med salim ezzine</span>
             </div>
           </footer>
+        )}
+        {!onPortail && (
+          <ControleFiscalDrawer
+            open={cfOpen}
+            onOpen={() => setCfOpen(true)}
+            onClose={() => setCfOpen(false)}
+          />
         )}
       </div>
     </OrgAuthProvider>
