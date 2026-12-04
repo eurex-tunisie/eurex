@@ -4089,7 +4089,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         for (const chunk of chunkIds(rows.map(r => r.task_id))) {
           if (!chunk.length) continue;
           const { results: ents } = await env.DB.prepare(
-            `SELECT te.task_id, te.started_at, te.duration_seconds FROM org_time_entries te WHERE te.task_id IN (${chunk.map(() => '?').join(',')}) AND NOT EXISTS (SELECT 1 FROM org_task_collaborators tc WHERE tc.task_id = te.task_id AND tc.user_id = te.user_id) ORDER BY te.task_id, te.started_at`,
+            `SELECT te.task_id, te.started_at, te.duration_seconds FROM org_time_entries te WHERE te.task_id IN (${chunk.map(() => '?').join(',')}) AND NOT EXISTS (SELECT 1 FROM org_task_collaborators tc WHERE tc.task_id = te.task_id AND tc.user_id = te.user_id) AND (te.note IS NULL OR te.note NOT LIKE 'Validation%') ORDER BY te.task_id, te.started_at`,
           ).bind(...chunk).all();
           const cum = new Map<string, number>();
           for (const e of ents as any[]) {
