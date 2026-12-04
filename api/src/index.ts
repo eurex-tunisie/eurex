@@ -87,8 +87,8 @@ async function buildHoursPayload(env: Env, userId: string, view: string, exercic
   // faits pendant l'annee (meme sur un dossier d'un autre exercice), pour que le
   // travail 2026 sur un dossier 2025 apparaisse aussi dans la vue 2026.
   const { results: dayRows } = exYear
-    ? await env.DB.prepare(`SELECT d, COALESCE(SUM(secs),0) AS secs FROM (SELECT date(datetime(te.started_at, '+60 minutes')) AS d, te.duration_seconds AS secs FROM org_time_entries te JOIN org_dossiers dd ON te.dossier_id = dd.id LEFT JOIN org_tasks tsk ON tsk.id = te.task_id WHERE te.user_id = ? AND te.stopped_at IS NOT NULL AND (dd.exercice = ? OR strftime('%Y', datetime(te.started_at, '+60 minutes')) = ?) AND (te.task_id IS NULL OR tsk.id IS NOT NULL) UNION ALL SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND strftime('%Y', datetime(started_at, '+60 minutes')) = ?) GROUP BY d`).bind(userId, exYear, String(exYear), userId, String(exYear)).all()
-    : await env.DB.prepare(`SELECT d, COALESCE(SUM(secs),0) AS secs FROM (SELECT date(datetime(te.started_at, '+60 minutes')) AS d, te.duration_seconds AS secs FROM org_time_entries te LEFT JOIN org_tasks tsk ON tsk.id = te.task_id WHERE te.user_id = ? AND te.stopped_at IS NOT NULL AND te.started_at >= datetime('now', '-400 days') AND (te.task_id IS NULL OR tsk.id IS NOT NULL) UNION ALL SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND started_at >= datetime('now', '-400 days')) GROUP BY d`).bind(userId, userId).all();
+    ? await env.DB.prepare(`SELECT d, COALESCE(SUM(secs),0) AS secs FROM (SELECT date(datetime(te.started_at, '+60 minutes')) AS d, te.duration_seconds AS secs FROM org_time_entries te JOIN org_dossiers dd ON te.dossier_id = dd.id WHERE te.user_id = ? AND te.stopped_at IS NOT NULL AND (dd.exercice = ? OR strftime('%Y', datetime(te.started_at, '+60 minutes')) = ?) UNION ALL SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND strftime('%Y', datetime(started_at, '+60 minutes')) = ?) GROUP BY d`).bind(userId, exYear, String(exYear), userId, String(exYear)).all()
+    : await env.DB.prepare(`SELECT d, COALESCE(SUM(secs),0) AS secs FROM (SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs FROM org_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND started_at >= datetime('now', '-400 days') UNION ALL SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND started_at >= datetime('now', '-400 days')) GROUP BY d`).bind(userId, userId).all();
   const byDay = new Map((dayRows as any[]).map(r => [String(r.d), Number(r.secs) || 0]));
   // Chrono en cours : ajoute au jour TN courant
   const runningDossier = await env.DB.prepare('SELECT started_at FROM org_time_entries WHERE user_id = ? AND stopped_at IS NULL').bind(userId).first() as any;
@@ -116,8 +116,10 @@ async function buildHoursPayload(env: Env, userId: string, view: string, exercic
     const norm = rest ? 0 : userNorm;
     let worked = byDay.get(ds) || 0;
     if (isToday && !isPastExercice) worked += runningSecCapped;
-    // Journée de travail comptabilisée à hauteur de la norme (8h30) max, pas davantage.
-    if (!rest && norm > 0 && worked > norm) worked = norm;
+    // Exception ciblée: Malak, jeu. 03/12/2026 — comptabilisée à 8h30 max (heures sup sans tâche existante exclues).
+    if (userId === '3ac6dfec-18fc-4fe8-b0d9-5435ea31ac63' && ds === '2026-12-03' && !rest && norm > 0 && worked > norm) {
+      worked = norm;
+    }
     const missing = norm > 0 ? Math.max(0, norm - worked) : 0;
     const overtime = Math.max(0, worked - norm);
     return { date: ds, dow, worked_seconds: worked, norm_seconds: norm, missing_seconds: missing, overtime_seconds: overtime, rest, is_today: isToday && !isPastExercice };
