@@ -188,32 +188,40 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
   // Mise a jour d'un reçu (RCUE) : numero, montant, date, description, chemin.
   const updateRecue = async () => {
     if (!selectedId || !editingRecueId || !recue.numero_recu) { setError('Numéro de reçu requis.'); return; }
-    const res = await authFetch(`${API_URL}/api/recues/${editingRecueId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        numero_recu: recue.numero_recu,
-        montant: recue.montant ? Number(recue.montant) : null,
-        date_recu: recue.date_recu || null,
-        description: recue.description || null,
-        local_path: normalizeLocalPath(recuePath) || null
-      })
-    });
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Erreur');
-    setRecues(await (await authFetch(`${API_URL}/api/travaux/${selectedId}/recues`)).json());
-    await loadTravaux();
-    setEditingRecueId(null);
-    setSuccess('Reçu mis à jour.');
+    setBusy(true); setError(''); setSuccess('');
+    try {
+      const res = await authFetch(`${API_URL}/api/recues/${editingRecueId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          numero_recu: recue.numero_recu,
+          montant: recue.montant ? Number(recue.montant) : null,
+          date_recu: recue.date_recu || null,
+          description: recue.description || null,
+          local_path: normalizeLocalPath(recuePath) || null
+        })
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Erreur de mise à jour');
+      setRecues(await (await authFetch(`${API_URL}/api/travaux/${selectedId}/recues`)).json());
+      await loadTravaux();
+      setEditingRecueId(null);
+      setSuccess('Reçu mis à jour.');
+    } catch (e: any) { setError(e.message || 'Erreur'); }
+    finally { setBusy(false); }
   };
 
   // Suppression d'un reçu (RCUE).
   const deleteRecue = async (r: Recue) => {
-    const res = await authFetch(`${API_URL}/api/recues/${r.id}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Erreur');
-    setRecues(await (await authFetch(`${API_URL}/api/travaux/${selectedId}/recues`)).json());
-    await loadTravaux();
-    if (editingRecueId === r.id) setEditingRecueId(null);
-    setSuccess('Reçu supprimé.');
+    setBusy(true); setError(''); setSuccess('');
+    try {
+      const res = await authFetch(`${API_URL}/api/recues/${r.id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Erreur');
+      setRecues(await (await authFetch(`${API_URL}/api/travaux/${selectedId}/recues`)).json());
+      await loadTravaux();
+      if (editingRecueId === r.id) setEditingRecueId(null);
+      setSuccess('Reçu supprimé.');
+    } catch (e: any) { setError(e.message || 'Erreur'); }
+    finally { setBusy(false); }
   };
 
   // Completer / corriger le chemin reseau d'un document deja depose.

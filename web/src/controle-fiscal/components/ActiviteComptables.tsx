@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { API_URL, authFetch } from '../lib/api';
-import { formatDuree, roleCourt, type ActiviteResponse } from '../lib/activite';
+import { roleCourt, type ActiviteResponse } from '../lib/activite';
 
 const TYPES = ['DMI', 'AP', 'CNSS', 'IS'];
 
@@ -39,7 +39,6 @@ export default function ActiviteComptables({ annee }: { annee?: number }) {
         <div className="cf-toolbar">
           <span className="cf-badge cf-badge-green">✅ {data.total.realises} réalisé(s)</span>
           <span className="cf-badge cf-badge-blue">📁 {data.total.dossiers_crees} créé(s)</span>
-          <span className="cf-badge cf-badge-purple">⏱ {formatDuree(data.total.minutes)}</span>
         </div>
       </div>
 
@@ -62,7 +61,6 @@ export default function ActiviteComptables({ annee }: { annee?: number }) {
               <th className="text-left">Créés</th>
               <th className="text-left">Réalisés</th>
               {TYPES.map(t => <th key={t} className="whitespace-nowrap">{t}</th>)}
-              <th className="whitespace-nowrap">Temps</th>
             </tr>
           </thead>
           <tbody>
@@ -84,9 +82,6 @@ export default function ActiviteComptables({ annee }: { annee?: number }) {
                     {c.par_type[t]?.realises || 0} / {c.par_type[t]?.crees || 0}
                   </td>
                 ))}
-                <td className="whitespace-nowrap font-semibold" title={`${c.minutes} minutes`}>
-                  {formatDuree(c.minutes)}
-                </td>
               </tr>
             ))}
           </tbody>
