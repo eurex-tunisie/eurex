@@ -13,16 +13,21 @@ interface Travail {
   comptable_id: string | null; comptable_name: string | null; assigned_at: string | null;
   nb_pieces: number; nb_recues: number; duree_minutes?: number;
 }
-interface Piece { id: string; label: string; file_name: string; file_size: number; uploaded_at: string }
+interface Piece { id: string; label: string; file_name: string; file_size: number; uploaded_at: string; local_path?: string | null }
 interface Recue {
   id: string; numero_recu: string; montant: number | null; date_recu: string | null;
   description: string | null; created_at: string;
   pdf_id: string | null; pdf_name: string | null; pdf_size: number | null;
   pdf_uploaded_by: string | null; pdf_uploaded_at: string | null;
+  local_path?: string | null;
 }
 
 const emptyDossier = { societe_id: '', reference: '', titre: '', description: '', comptable_id: '' };
 const emptyRecue = { numero_recu: '', montant: '', date_recu: '', description: '' };
+
+// "Partie locale" : les documents existent d'abord sur le reseau local du cabinet.
+// Le champ demarre sur le lecteur reseau (Z:\) ; un chemin UNC est aussi accepte.
+const NETWORK_ROOT = 'Z:\\';
 
 export default function DossierPage({ type, titre, icone }: { type: string; titre: string; icone: string }) {
   const isAdmin = getSession()?.user.role === 'admin';
@@ -38,6 +43,8 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
   const [dossier, setDossier] = useState(emptyDossier);
   const [recue, setRecue] = useState(emptyRecue);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [piecePath, setPiecePath] = useState(NETWORK_ROOT);
+  const [recuePath, setRecuePath] = useState(NETWORK_ROOT);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -123,12 +130,14 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
     setBusy(true); setError(''); setSuccess('');
     const fd = new FormData();
     fd.append('file', file); fd.append('label', file.name);
+    fd.append('local_path', piecePath.trim());
     try {
       const res = await authFetch(`${API_URL}/api/travaux/${selectedId}/pieces`, { method: 'POST', body: fd });
       if (!res.ok) throw new Error((await res.json()).error || 'Erreur');
       setPieces(await (await authFetch(`${API_URL}/api/travaux/${selectedId}/pieces`)).json());
       await loadTravaux();
-      setSuccess('PDF ajouté et enregistré dans l’Audit avec votre nom.');
+      setPiecePath(NETWORK_ROOT);
+      setSuccess('PDF ajouté et enregistré dans l’Audit avec votre nom et son chemin réseau.');
     } catch (e: any) { setError(e.message || 'Erreur'); }
     finally { setBusy(false); }
   };
@@ -141,14 +150,45 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
     fd.append('montant', recue.montant);
     fd.append('date_recu', recue.date_recu);
     fd.append('description', recue.description);
+    fd.append('local_path', recuePath.trim());
     if (pdfFile) fd.append('file', pdfFile);
     try {
       const res = await authFetch(`${API_URL}/api/travaux/${selectedId}/recues`, { method: 'POST', body: fd });
       if (!res.ok) throw new Error((await res.json()).error || 'Erreur');
-      setRecue(emptyRecue); setPdfFile(null);
+      setRecue(emptyRecue); setPdfFile(null); setRecuePath(NETWORK_ROOT);
       setRecues(await (await authFetch(`${API_URL}/api/travaux/${selectedId}/recues`)).json());
       await loadTravaux();
-      setSuccess('Reçu ajouté et enregistré dans l’Audit avec votre nom.');
+      setSuccess('Reçu ajouté et enregistré dans l’Audit avec votre nom et son chemin réseau.');
+    } catch (e: any) { setError(e.message || 'Erreur'); }
+    finally { setBusy(false); }
+  };
+
+  // Completer / corriger le chemin reseau d'un document deja depose.
+  const saveLocalPath = async (kind: 'piece' | 'recue', id: string, current?: string | null) => {
+    const value = window.prompt(
+      'Chemin réseau local (Z:\\... ou \\\\serveur\\partage\\...)',
+      current || NETWORK_ROOT
+    );
+    if (value === null) return;
+    setBusy(true); setError(''); setSuccess('');
+    try {
+      const res = await authFetch(
+        `${API_URL}/api/${kind === 'piece' ? 'pieces' : 'recues'}/${id}/local-path`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ local_path: value.trim() || null })
+        }
+      );
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Erreur');
+      if (selectedId) {
+        if (kind === 'piece') {
+          setPieces(await (await authFetch(`${API_URL}/api/travaux/${selectedId}/pieces`)).json());
+        } else {
+          setRecues(await (await authFetch(`${API_URL}/api/travaux/${selectedId}/recues`)).json());
+        }
+      }
+      setSuccess('Chemin réseau enregistré.');
     } catch (e: any) { setError(e.message || 'Erreur'); }
     finally { setBusy(false); }
   };
@@ -303,6 +343,19 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
               <div className="cf-card p-5">
                 <h2 className="cf-section-title mb-1">📎 Pièces PDF</h2>
                 <p className="text-xs cf-muted mb-3">PDF seulement, max 700KB. Ajout tracé dans l’Audit.</p>
+                <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
+                  <label className="cf-label block mb-1" htmlFor="cf-piece-path">
+                    🗂️ Partie locale — chemin réseau (départ Z:\)
+                  </label>
+                  <input id="cf-piece-path" value={piecePath} disabled={busy}
+                    onChange={e => setPiecePath(e.target.value)}
+                    placeholder="Z:\Dossiers\2026\..."
+                    className="w-full p-2 rounded text-sm" />
+                  <p className="text-xs cf-muted mt-1">
+                    Le chemin démarre sur le réseau local. Tapez la suite du dossier/fichier
+                    (un chemin UNC type \\serveur\partage\... est aussi accepté).
+                  </p>
+                </div>
                 <label className={`cf-drop block mb-3 ${busy ? 'opacity-50' : ''}`}>
                   <b>📤 Ajouter un PDF</b>
                   <span className="block mt-1">Cliquer pour choisir un fichier (700 KB max)</span>
@@ -317,6 +370,14 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
                       <div className="min-w-0">
                         <div className="text-sm font-semibold truncate">{p.label}</div>
                         <div className="text-xs cf-muted">{p.file_name} · {Math.round(p.file_size / 1024)} KB</div>
+                        <div className="text-xs mt-1 flex items-center gap-2 min-w-0">
+                          <span className={`truncate ${p.local_path ? 'text-emerald-700 font-semibold' : 'cf-muted'}`}
+                            title={p.local_path || undefined}>
+                            🗂️ {p.local_path || 'Aucun chemin réseau'}
+                          </span>
+                          <button onClick={() => saveLocalPath('piece', p.id, p.local_path)} disabled={busy}
+                            className="cf-btn cf-btn-ghost cf-btn-sm whitespace-nowrap">Chemin</button>
+                        </div>
                       </div>
                       <button onClick={() => download(`${API_URL}/api/pieces/${p.id}/download`, p.file_name)}
                         className="cf-btn cf-btn-soft cf-btn-sm whitespace-nowrap">⬇ PDF</button>
@@ -343,6 +404,15 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
                     onChange={e => setRecue({ ...recue, description: e.target.value })}
                     className="p-2 rounded text-sm" />
                 </div>
+                <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
+                  <label className="cf-label block mb-1" htmlFor="cf-recue-path">
+                    🗂️ Partie locale — chemin réseau du reçu (départ Z:\)
+                  </label>
+                  <input id="cf-recue-path" value={recuePath} disabled={busy}
+                    onChange={e => setRecuePath(e.target.value)}
+                    placeholder="Z:\Dossiers\2026\Recus\..."
+                    className="w-full p-2 rounded text-sm" />
+                </div>
                 <div className="mb-3">
                   <label className="cf-label block mb-1">PDF du reçu (max 700KB)</label>
                   <input type="file" accept=".pdf" disabled={busy}
@@ -363,6 +433,14 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
                         </div>
                         <div className="text-xs cf-muted">
                           {r.pdf_id ? `📄 ${r.pdf_name} · par ${r.pdf_uploaded_by || '—'}` : '⚠️ sans PDF'}
+                        </div>
+                        <div className="text-xs mt-1 flex items-center gap-2 min-w-0">
+                          <span className={`truncate ${r.local_path ? 'text-emerald-700 font-semibold' : 'cf-muted'}`}
+                            title={r.local_path || undefined}>
+                            🗂️ {r.local_path || 'Aucun chemin réseau'}
+                          </span>
+                          <button onClick={() => saveLocalPath('recue', r.id, r.local_path)} disabled={busy}
+                            className="cf-btn cf-btn-ghost cf-btn-sm whitespace-nowrap">Chemin</button>
                         </div>
                       </div>
                       {r.pdf_id && (

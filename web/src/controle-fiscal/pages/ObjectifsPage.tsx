@@ -105,8 +105,7 @@ export default function ObjectifsPage() {
           <span className="cf-badge cf-badge-blue">{annee}</span>
         </div>
         <div className="cf-alert cf-alert-info mt-4 block">
-          Le « Réalisé » compte les <b>PDF déposés</b> pendant l’année (pièces justificatives et reçus RCUE).
-          Les dossiers créés sont affichés à côté pour information.
+          Le « Réalisé » compte <b>tous les dossiers créés</b> pendant l’année, qu’ils aient ou non un PDF déposé.
         </div>
       </div>
 
@@ -119,8 +118,7 @@ export default function ObjectifsPage() {
             <tr>
               <th className="text-left p-3">Type</th>
               <th className="text-left p-3">Objectif {annee}</th>
-              <th className="text-left p-3">Réalisé (PDF)</th>
-              <th className="text-left p-3">Dossiers créés</th>
+              <th className="text-left p-3">Réalisé (dossiers)</th>
               <th className="text-left p-3">Reste</th>
               <th className="text-left p-3">Progression</th>
             </tr>
@@ -136,7 +134,6 @@ export default function ObjectifsPage() {
                     className="w-24 p-2 rounded text-sm text-center font-semibold" />
                 </td>
                 <td className="font-bold text-blue-700">{o.realise}</td>
-                <td className="cf-muted">{o.dossiers_crees}</td>
                 <td>{o.reste}</td>
                 <td>
                   <div className="flex items-center gap-3 min-w-[180px]">
@@ -150,7 +147,7 @@ export default function ObjectifsPage() {
                 </td>
               </tr>
             ))}
-            {loading && <tr><td colSpan={6} className="p-4 cf-muted">Chargement...</td></tr>}
+            {loading && <tr><td colSpan={5} className="p-4 cf-muted">Chargement...</td></tr>}
           </tbody>
         </table>
       </div>

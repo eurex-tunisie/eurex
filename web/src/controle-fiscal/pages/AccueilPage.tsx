@@ -202,8 +202,8 @@ export default function AccueilPage() {
         <div className="cf-card p-5 mb-4">
           <div className="cf-page-head mb-4">
             <div>
-              <h2 className="cf-section-title">🎯 Objectifs {annee} — PDF déposés</h2>
-              <p className="cf-section-sub">Le « réalisé » compte les pièces et reçus déposés pendant l’année.</p>
+              <h2 className="cf-section-title">🎯 Objectifs {annee} — Dossiers créés</h2>
+              <p className="cf-section-sub">Le « réalisé » compte tous les dossiers créés pendant l’année.</p>
             </div>
             <Link to="/objectifs" className="cf-btn cf-btn-soft cf-btn-sm">
               {isAdmin ? 'Modifier les objectifs →' : 'Voir par société →'}
@@ -223,7 +223,9 @@ export default function AccueilPage() {
                   <span style={{ width: `${o.pourcent}%` }} />
                 </div>
                 <div className="text-xs cf-muted mt-1.5">
-                  {o.dossiers_crees} dossier(s) créé(s) · reste <b>{o.reste}</b>
+                  {o.objectif > 0
+                    ? <>reste <b>{o.reste}</b> dossier(s) pour atteindre l’objectif</>
+                    : <>aucun objectif défini pour {o.type_travail}</>}
                 </div>
               </div>
             ))}
