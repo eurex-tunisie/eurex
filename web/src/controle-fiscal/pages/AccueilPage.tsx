@@ -54,9 +54,19 @@ export default function AccueilPage() {
             navigate('/login', { replace: true });
             return [];
           }
-          if (!r.ok) return [];
+          if (!r.ok) {
+            // Ne pas avale l'erreur : sans cela une 404/500 (mauvaise API_URL,
+            // Worker hors ligne…) se traduit par des pages vides et silencieuses.
+            const detail = await r.text().catch(() => '');
+            setError(`API (${r.status}) — ${detail.slice(0, 120) || 'requête refusée'}`);
+            return [];
+          }
           const data = await r.json();
-          return Array.isArray(data) ? data : [];
+          if (!Array.isArray(data)) {
+            setError('Réponse API inattendue (format non conforme).');
+            return [];
+          }
+          return data;
         };
 
         const socRes = await authFetch(`${API_URL}/api/societes`);

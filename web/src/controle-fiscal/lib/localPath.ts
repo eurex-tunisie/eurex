@@ -28,3 +28,48 @@ export function normalizeLocalPath(raw: string): string {
   if (/^[A-Za-z]:[\\/]/.test(value)) return value;
   return NETWORK_ROOT + value.replace(/^\\+/, '');
 }
+
+// Agent local (tools/local-pdf-agent) : ecoute sur 127.0.0.1 uniquement.
+// C'est lui qui peut ouvrir Z:\ — le navigateur, lui, est bloque par securite.
+export const LOCAL_AGENT_URL = 'http://127.0.0.1:17890';
+
+export interface OpenResult {
+  ok: boolean;
+  /** true = ouvert par l'agent, false = il fallut replier sur le copier-coller */
+  openedByAgent: boolean;
+  message: string;
+}
+
+// Ouvre le chemin dans l'Explorateur Windows via l'agent local.
+// Si l'agent n'est pas lance (ou refuse le chemin), on le signale proprement
+// pour que l'appelant puisse retomber sur la copie du chemin.
+export async function openLocalPath(raw: string): Promise<OpenResult> {
+  const value = normalizeLocalPath(raw);
+  if (!value) return { ok: false, openedByAgent: false, message: 'Chemin vide.' };
+
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3000);
+    const res = await fetch(`${LOCAL_AGENT_URL}/open?path=${encodeURIComponent(value)}`, {
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+
+    if (res.ok) {
+      return { ok: true, openedByAgent: true, message: `Ouvert dans l'Explorateur ✅ ${value}` };
+    }
+    const detail = await res.text().catch(() => '');
+    return {
+      ok: false,
+      openedByAgent: false,
+      message: detail || `Agent local : refus (${res.status}).`,
+    };
+  } catch {
+    // Agent non lance, bloque par le navigateur, ou timeout.
+    return {
+      ok: false,
+      openedByAgent: false,
+      message: 'Agent local indisponible.',
+    };
+  }
+}

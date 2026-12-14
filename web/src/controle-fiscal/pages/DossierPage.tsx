@@ -4,7 +4,7 @@ import { useLocation } from 'react-router-dom';
 import { API_URL, authFetch } from '../lib/api';
 import { formatDuree } from '../lib/activite';
 import { getSession } from '../lib/auth';
-import { NETWORK_ROOT, normalizeLocalPath } from '../lib/localPath';
+import { NETWORK_ROOT, normalizeLocalPath, openLocalPath } from '../lib/localPath';
 
 interface Societe { id: string; raison_sociale: string; matricule_fiscal: string | null }
 interface Comptable { id: string; full_name: string; email: string }
@@ -282,17 +282,28 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
   };
 
   // Un navigateur ne peut pas ouvrir un chemin Z:\ directement (securite).
-  // On copie le chemin reseau et on guide vers l'Explorateur Windows.
+  // On demande d'abord a l'agent local (127.0.0.1:17890) d'ouvrir le dossier
+  // dans l'Explorateur ; s'il n'est pas lance, on retombe sur le copier-coller.
   const copyLocalPath = async (path?: string | null) => {
     if (!path) return;
     const value = normalizeLocalPath(path);
+
+    const agent = await openLocalPath(value);
+    if (agent.openedByAgent) {
+      setSuccess(agent.message);
+      return;
+    }
+
     try {
       await navigator.clipboard.writeText(value);
     } catch {
       window.prompt('Copiez ce chemin dans l’Explorateur Windows :', value);
       return;
     }
-    setSuccess(`Chemin copié ✅ ${value} — collez-le dans la barre d’adresse de l’Explorateur Windows (Win+E) puis Entrée.`);
+    setSuccess(
+      `Chemin copié ✅ ${value} — collez-le dans la barre d’adresse de l’Explorateur Windows (Win+E) puis Entrée.` +
+        ` (${agent.message} : lancez tools/local-pdf-agent/start-agent.cmd pour une ouverture automatique.)`
+    );
   };
 
   const filtered = filterSociete ? travaux.filter(t => t.societe_id === filterSociete) : travaux;
@@ -470,13 +481,13 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
                         <div className="text-xs cf-muted">{p.file_name} · {Math.round(p.file_size / 1024)} KB</div>
                         <div className="text-xs mt-1 flex items-center gap-2 min-w-0">
                           <span className={`truncate ${p.local_path ? 'text-emerald-700 font-semibold cursor-pointer' : 'cf-muted'}`}
-                            title={p.local_path ? 'Cliquer pour copier le chemin réseau' : undefined}
+                            title={p.local_path ? 'Cliquer pour ouvrir le dossier dans l’Explorateur' : undefined}
                             onClick={() => copyLocalPath(p.local_path)}>
                             🗂️ {p.local_path || 'Aucun chemin réseau'}
                           </span>
                           {p.local_path && (
                             <button onClick={() => copyLocalPath(p.local_path)} disabled={busy}
-                              className="cf-btn cf-btn-ghost cf-btn-sm whitespace-nowrap">📋 Copier</button>
+                              className="cf-btn cf-btn-ghost cf-btn-sm whitespace-nowrap">📂 Ouvrir</button>
                           )}
                           <button onClick={() => saveLocalPath('piece', p.id, p.local_path)} disabled={busy}
                             className="cf-btn cf-btn-ghost cf-btn-sm whitespace-nowrap">Chemin</button>
@@ -548,13 +559,13 @@ export default function DossierPage({ type, titre, icone }: { type: string; titr
                         </div>
                         <div className="text-xs mt-1 flex items-center gap-2 min-w-0">
                           <span className={`truncate ${r.local_path ? 'text-emerald-700 font-semibold cursor-pointer' : 'cf-muted'}`}
-                            title={r.local_path ? 'Cliquer pour copier le chemin réseau' : undefined}
+                            title={r.local_path ? 'Cliquer pour ouvrir le dossier dans l’Explorateur' : undefined}
                             onClick={() => copyLocalPath(r.local_path)}>
                             🗂️ {r.local_path || 'Aucun chemin réseau'}
                           </span>
                           {r.local_path && (
                             <button onClick={() => copyLocalPath(r.local_path)} disabled={busy}
-                              className="cf-btn cf-btn-ghost cf-btn-sm whitespace-nowrap">📋 Copier</button>
+                              className="cf-btn cf-btn-ghost cf-btn-sm whitespace-nowrap">📂 Ouvrir</button>
                           )}
                           <button onClick={() => saveLocalPath('recue', r.id, r.local_path)} disabled={busy}
                             className="cf-btn cf-btn-ghost cf-btn-sm whitespace-nowrap">Chemin</button>

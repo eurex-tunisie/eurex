@@ -1,14 +1,15 @@
 // URL de l'API CONTROLE FISCAL
-// - en dev local : le serveur Node (127.0.0.1:8787)
-// - en prod (Cloudflare Pages) : le Worker Cloudflare
-const isLocal =
-  typeof window !== 'undefined' &&
-  (window.location.hostname === 'localhost' ||
-    window.location.hostname === '127.0.0.1');
+// - surchargee par VITE_CF_API_URL (meme mecanisme que VITE_API_URL cote EUREX)
+// - sinon : le Worker Cloudflare, en dev local comme en production
+//
+// NB : l'ancien pointeur local (127.0.0.1:8787) ciblait l'API EUREX, pas celle
+// de CONTROLE FISCAL : /api/auth/login, /api/travaux, /api/annees, ... y
+// repondaient 404 et les pages se remplissaient de vide.
+const FALLBACK = 'https://controle-fiscal-api.salim-ezzine.workers.dev';
 
-export const API_URL = isLocal
-  ? 'http://127.0.0.1:8787'
-  : 'https://controle-fiscal-api.salim-ezzine.workers.dev';
+const fromEnv = import.meta.env.VITE_CF_API_URL as string | undefined;
+
+export const API_URL = (fromEnv || FALLBACK).replace(/\/+$/, '');
 
 import { getSession } from './auth';
 
