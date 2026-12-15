@@ -33,8 +33,9 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
     setExporting(false);
   };
 
-  const fetchHours = (v: View) =>
-    (userId ? orgApi.getComptableHours(userId, v, exercice) : orgApi.getMyHours(v, exercice)).then(h => {
+  const fetchHours = (v: View) => {
+    const isExpert = userId && userRole === 'expert';
+    return (isExpert ? orgApi.getComptableHours(userId, v, exercice) : orgApi.getMyHours(v, exercice)).then(h => {
       // l'API impose la vue "annee" sur un exercice passe : on aligne les onglets
       if (h && h.view && h.view !== v) setView(h.view as View);
       setHours(h);
@@ -42,8 +43,9 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
       console.error('Erreur chargement heures :', e);
       setHours(null);
     });
+  };
 
-  useEffect(() => { fetchHours(view); setSelectedDay(null); setDayDetail(null); }, [view, userId, exercice]);
+  useEffect(() => { fetchHours(view); setSelectedDay(null); setDayDetail(null); }, [view, userId, exercice, userRole]);
 
   const openDay = async (date: string) => {
     if (!userId) return;
@@ -51,10 +53,18 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
     setSelectedDay(date);
     setDayLoading(true);
     try {
-      const d = await orgApi.getComptableHoursDay(userId, date);
-      setDayDetail(d);
-    } catch {
-      setDayDetail({ error: 'Impossible de charger le détail.' });
+      const isExpert = userRole === 'expert';
+      if (isExpert) {
+        const d = await orgApi.getComptableHoursDay(userId, date);
+        setDayDetail(d);
+      } else {
+        // Pour les non-experts (comptable/manager), le détail par jour
+        // n'est pas exposé via une API dédiée : on indique l'erreur user-friendly
+        setDayDetail({ error: 'Accès au détail jour réservé aux experts.' });
+      }
+    } catch (e: any) {
+      console.error('Erreur chargement détail journée :', e);
+      setDayDetail({ error: e.message || 'Impossible de charger le détail.' });
     } finally {
       setDayLoading(false);
     }
