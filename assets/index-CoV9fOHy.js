@@ -1,4 +1,4 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/index-CI4tqP21.js","assets/_commonjs-dynamic-modules-TGKdzP3c.js","assets/jszip.min-DjBC7Zud.js","assets/efTemplate-CIUWlcOy.js","assets/achatsParser-Afqtx6aC.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/index-DpJ1sdK9.js","assets/_commonjs-dynamic-modules-TGKdzP3c.js","assets/jszip.min-BSpVtZxT.js","assets/efTemplate-Cm7Ia6Z0.js","assets/achatsParser-DGkQitSx.js"])))=>i.map(i=>d[i]);
 var __defProp = Object.defineProperty;
 var __typeError = (msg) => {
   throw TypeError(msg);
@@ -16689,7 +16689,7 @@ async function splitPdfFile(file, onProgress) {
   const [{ PDFDocument: PDFDocument2 }, pdfjsLib, TesseractMod] = await Promise.all([
     __vitePreload(() => Promise.resolve().then(() => index), true ? [] : void 0),
     __vitePreload(() => Promise.resolve().then(() => pdf), true ? void 0 : void 0),
-    __vitePreload(() => import("./index-CI4tqP21.js").then((n) => n.i), true ? __vite__mapDeps([0,1]) : void 0)
+    __vitePreload(() => import("./index-DpJ1sdK9.js").then((n) => n.i), true ? __vite__mapDeps([0,1]) : void 0)
   ]);
   const Tesseract = TesseractMod.default;
   if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
@@ -16971,7 +16971,7 @@ function SplitPdfTool({ onClose }) {
   };
   const downloadZip = async () => {
     const JSZip = (await __vitePreload(async () => {
-      const { default: __vite_default__ } = await import("./jszip.min-DjBC7Zud.js").then((n) => n.j);
+      const { default: __vite_default__ } = await import("./jszip.min-BSpVtZxT.js").then((n) => n.j);
       return { default: __vite_default__ };
     }, true ? __vite__mapDeps([2,1]) : void 0)).default;
     const zip = new JSZip();
@@ -75736,7 +75736,7 @@ Le ZIP gardera ces noms-là. Continuer ?
     setZipping(true);
     setZipMsg("");
     try {
-      const JSZipMod = await __vitePreload(() => import("./jszip.min-DjBC7Zud.js").then((n) => n.j), true ? __vite__mapDeps([2,1]) : void 0);
+      const JSZipMod = await __vitePreload(() => import("./jszip.min-BSpVtZxT.js").then((n) => n.j), true ? __vite__mapDeps([2,1]) : void 0);
       const JSZip = JSZipMod.default || JSZipMod;
       const zip = new JSZip();
       for (const f of pdfs) {
@@ -77442,7 +77442,7 @@ function EtatsFinanciers() {
   };
   const exportXLSX = async (_sheetName, buildRows) => {
     const { buildEFExcel } = await __vitePreload(async () => {
-      const { buildEFExcel: buildEFExcel2 } = await import("./efTemplate-CIUWlcOy.js");
+      const { buildEFExcel: buildEFExcel2 } = await import("./efTemplate-Cm7Ia6Z0.js");
       return { buildEFExcel: buildEFExcel2 };
     }, true ? __vite__mapDeps([3,1]) : void 0);
     const buffer = await buildEFExcel({
@@ -77541,7 +77541,7 @@ function EtatsFinanciers() {
   };
   const exportAllEF = async () => {
     const { buildEFExcel } = await __vitePreload(async () => {
-      const { buildEFExcel: buildEFExcel2 } = await import("./efTemplate-CIUWlcOy.js");
+      const { buildEFExcel: buildEFExcel2 } = await import("./efTemplate-Cm7Ia6Z0.js");
       return { buildEFExcel: buildEFExcel2 };
     }, true ? __vite__mapDeps([3,1]) : void 0);
     const buffer = await buildEFExcel({
@@ -79705,7 +79705,7 @@ Réponds TOUJOURS en JSON valide (objet, tableau, ou null) sans aucun texte avan
     console.log("[ACHATS] Mode PDF - extraction texte...");
     try {
       const pdfResult = await (await __vitePreload(async () => {
-        const { extractFromPDF } = await import("./achatsParser-Afqtx6aC.js");
+        const { extractFromPDF } = await import("./achatsParser-DGkQitSx.js");
         return { extractFromPDF };
       }, true ? __vite__mapDeps([4,0,1]) : void 0)).extractFromPDF(file);
       text = pdfResult.text;
@@ -79796,7 +79796,7 @@ ${prompt2}`;
   if (allInvoices.length === 0 && isImage) {
     console.log("[ACHATS] Fallback Tesseract + Text AI...");
     try {
-      const Tesseract = await __vitePreload(() => import("./index-CI4tqP21.js").then((n) => n.i), true ? __vite__mapDeps([0,1]) : void 0);
+      const Tesseract = await __vitePreload(() => import("./index-DpJ1sdK9.js").then((n) => n.i), true ? __vite__mapDeps([0,1]) : void 0);
       const result = await Tesseract.default.recognize(file, "fra+ara");
       text = result.data.text;
       confidence = result.data.confidence;
@@ -79817,7 +79817,7 @@ ${prompt2}`,
   if (allInvoices.length === 0 && text.replace(/\s/g, "").length >= 30) {
     console.log("[ACHATS] Fallback regex parseInvoiceText");
     const parsed = (await __vitePreload(async () => {
-      const { parseInvoiceText } = await import("./achatsParser-Afqtx6aC.js");
+      const { parseInvoiceText } = await import("./achatsParser-DGkQitSx.js");
       return { parseInvoiceText };
     }, true ? __vite__mapDeps([4,0,1]) : void 0)).parseInvoiceText(text, true);
     if (parsed.numero || parsed.fournisseur || parsed.ttc > 0) {
@@ -113730,7 +113730,7 @@ function DossierPage({ type, titre, icone }) {
       return;
     }
     setSuccess(
-      `Chemin copié ✅ ${value} — collez-le dans la barre d’adresse de l’Explorateur Windows (Win+E) puis Entrée. (${agent.message} : pour une ouverture automatique, installez l’agent une fois : double-cliez sur Z:\\LOGAWIN\\OUTILS\\INSTALL-AGENT.bat)`
+      `Chemin copié ✅ ${value} — collez-le dans la barre d’adresse de l’Explorateur Windows (Win+E) puis Entrée. (${agent.message} : pour une ouverture automatique, installez l’agent une fois : double-cliez sur Z:\\OUTILS\\INSTALL-AGENT.bat)`
     );
   };
   const filtered = filterSociete ? travaux.filter((t2) => t2.societe_id === filterSociete) : travaux;
@@ -113781,7 +113781,7 @@ function DossierPage({ type, titre, icone }) {
         /* @__PURE__ */ jsxRuntimeExports.jsx("b", { children: "Agent local non détecté sur ce PC" }),
         " — le bouton « 📂 Ouvrir » copiera le chemin au lieu d'ouvrir l'Explorateur. Installation (une seule fois) : double-cliez sur",
         " ",
-        /* @__PURE__ */ jsxRuntimeExports.jsx("b", { children: "Z:\\LOGAWIN\\OUTILS\\INSTALL-AGENT.bat" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("b", { children: "Z:\\OUTILS\\INSTALL-AGENT.bat" }),
         " puis rechargez la page."
       ] })
     ] }),
