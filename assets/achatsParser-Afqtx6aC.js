@@ -1,5 +1,5 @@
-import { T as Tesseract } from "./index-BXrrJUNv.js";
-import { e as extractTextFromPDF } from "./index-BEFBVBlZ.js";
+import { T as Tesseract } from "./index-CI4tqP21.js";
+import { e as extractTextFromPDF } from "./index-vYWb_4Qx.js";
 import "./_commonjs-dynamic-modules-TGKdzP3c.js";
 function genId() {
   return Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
