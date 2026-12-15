@@ -1,4 +1,4 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/index-CkCyegr4.js","assets/_commonjs-dynamic-modules-TGKdzP3c.js","assets/jszip.min-DO5z4Fw9.js","assets/efTemplate-CN3pBMyf.js","assets/achatsParser-Bw5pG-O_.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/index-B_eMspQx.js","assets/_commonjs-dynamic-modules-TGKdzP3c.js","assets/jszip.min-DtqPHkL7.js","assets/efTemplate-DdQu4L7U.js","assets/achatsParser-tutqhabR.js"])))=>i.map(i=>d[i]);
 var __defProp = Object.defineProperty;
 var __typeError = (msg) => {
   throw TypeError(msg);
@@ -16689,7 +16689,7 @@ async function splitPdfFile(file, onProgress) {
   const [{ PDFDocument: PDFDocument2 }, pdfjsLib, TesseractMod] = await Promise.all([
     __vitePreload(() => Promise.resolve().then(() => index), true ? [] : void 0),
     __vitePreload(() => Promise.resolve().then(() => pdf), true ? void 0 : void 0),
-    __vitePreload(() => import("./index-CkCyegr4.js").then((n) => n.i), true ? __vite__mapDeps([0,1]) : void 0)
+    __vitePreload(() => import("./index-B_eMspQx.js").then((n) => n.i), true ? __vite__mapDeps([0,1]) : void 0)
   ]);
   const Tesseract = TesseractMod.default;
   if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
@@ -16971,7 +16971,7 @@ function SplitPdfTool({ onClose }) {
   };
   const downloadZip = async () => {
     const JSZip = (await __vitePreload(async () => {
-      const { default: __vite_default__ } = await import("./jszip.min-DO5z4Fw9.js").then((n) => n.j);
+      const { default: __vite_default__ } = await import("./jszip.min-DtqPHkL7.js").then((n) => n.j);
       return { default: __vite_default__ };
     }, true ? __vite__mapDeps([2,1]) : void 0)).default;
     const zip = new JSZip();
@@ -75736,7 +75736,7 @@ Le ZIP gardera ces noms-là. Continuer ?
     setZipping(true);
     setZipMsg("");
     try {
-      const JSZipMod = await __vitePreload(() => import("./jszip.min-DO5z4Fw9.js").then((n) => n.j), true ? __vite__mapDeps([2,1]) : void 0);
+      const JSZipMod = await __vitePreload(() => import("./jszip.min-DtqPHkL7.js").then((n) => n.j), true ? __vite__mapDeps([2,1]) : void 0);
       const JSZip = JSZipMod.default || JSZipMod;
       const zip = new JSZip();
       for (const f of pdfs) {
@@ -77442,7 +77442,7 @@ function EtatsFinanciers() {
   };
   const exportXLSX = async (_sheetName, buildRows) => {
     const { buildEFExcel } = await __vitePreload(async () => {
-      const { buildEFExcel: buildEFExcel2 } = await import("./efTemplate-CN3pBMyf.js");
+      const { buildEFExcel: buildEFExcel2 } = await import("./efTemplate-DdQu4L7U.js");
       return { buildEFExcel: buildEFExcel2 };
     }, true ? __vite__mapDeps([3,1]) : void 0);
     const buffer = await buildEFExcel({
@@ -77541,7 +77541,7 @@ function EtatsFinanciers() {
   };
   const exportAllEF = async () => {
     const { buildEFExcel } = await __vitePreload(async () => {
-      const { buildEFExcel: buildEFExcel2 } = await import("./efTemplate-CN3pBMyf.js");
+      const { buildEFExcel: buildEFExcel2 } = await import("./efTemplate-DdQu4L7U.js");
       return { buildEFExcel: buildEFExcel2 };
     }, true ? __vite__mapDeps([3,1]) : void 0);
     const buffer = await buildEFExcel({
@@ -79705,7 +79705,7 @@ Réponds TOUJOURS en JSON valide (objet, tableau, ou null) sans aucun texte avan
     console.log("[ACHATS] Mode PDF - extraction texte...");
     try {
       const pdfResult = await (await __vitePreload(async () => {
-        const { extractFromPDF } = await import("./achatsParser-Bw5pG-O_.js");
+        const { extractFromPDF } = await import("./achatsParser-tutqhabR.js");
         return { extractFromPDF };
       }, true ? __vite__mapDeps([4,0,1]) : void 0)).extractFromPDF(file);
       text = pdfResult.text;
@@ -79796,7 +79796,7 @@ ${prompt2}`;
   if (allInvoices.length === 0 && isImage) {
     console.log("[ACHATS] Fallback Tesseract + Text AI...");
     try {
-      const Tesseract = await __vitePreload(() => import("./index-CkCyegr4.js").then((n) => n.i), true ? __vite__mapDeps([0,1]) : void 0);
+      const Tesseract = await __vitePreload(() => import("./index-B_eMspQx.js").then((n) => n.i), true ? __vite__mapDeps([0,1]) : void 0);
       const result = await Tesseract.default.recognize(file, "fra+ara");
       text = result.data.text;
       confidence = result.data.confidence;
@@ -79817,7 +79817,7 @@ ${prompt2}`,
   if (allInvoices.length === 0 && text.replace(/\s/g, "").length >= 30) {
     console.log("[ACHATS] Fallback regex parseInvoiceText");
     const parsed = (await __vitePreload(async () => {
-      const { parseInvoiceText } = await import("./achatsParser-Bw5pG-O_.js");
+      const { parseInvoiceText } = await import("./achatsParser-tutqhabR.js");
       return { parseInvoiceText };
     }, true ? __vite__mapDeps([4,0,1]) : void 0)).parseInvoiceText(text, true);
     if (parsed.numero || parsed.fournisseur || parsed.ttc > 0) {
@@ -84076,6 +84076,7 @@ function OrgDashboardComptable() {
   const [clients, setClients] = reactExports.useState([]);
   const [myGrants, setMyGrants] = reactExports.useState([]);
   const { state: authState } = useOrgAuth();
+  if (!authState.user) return /* @__PURE__ */ jsxRuntimeExports.jsx(Navigate, { to: "/login", replace: true });
   const [picking, setPicking] = reactExports.useState(null);
   const [pickDossiers, setPickDossiers] = reactExports.useState([]);
   const [pickBusy, setPickBusy] = reactExports.useState(false);
