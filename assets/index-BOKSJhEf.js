@@ -1,4 +1,4 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/index-DpJ1sdK9.js","assets/_commonjs-dynamic-modules-TGKdzP3c.js","assets/jszip.min-BSpVtZxT.js","assets/efTemplate-Cm7Ia6Z0.js","assets/achatsParser-DGkQitSx.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/index-CkCyegr4.js","assets/_commonjs-dynamic-modules-TGKdzP3c.js","assets/jszip.min-DO5z4Fw9.js","assets/efTemplate-CN3pBMyf.js","assets/achatsParser-Bw5pG-O_.js"])))=>i.map(i=>d[i]);
 var __defProp = Object.defineProperty;
 var __typeError = (msg) => {
   throw TypeError(msg);
@@ -16689,7 +16689,7 @@ async function splitPdfFile(file, onProgress) {
   const [{ PDFDocument: PDFDocument2 }, pdfjsLib, TesseractMod] = await Promise.all([
     __vitePreload(() => Promise.resolve().then(() => index), true ? [] : void 0),
     __vitePreload(() => Promise.resolve().then(() => pdf), true ? void 0 : void 0),
-    __vitePreload(() => import("./index-DpJ1sdK9.js").then((n) => n.i), true ? __vite__mapDeps([0,1]) : void 0)
+    __vitePreload(() => import("./index-CkCyegr4.js").then((n) => n.i), true ? __vite__mapDeps([0,1]) : void 0)
   ]);
   const Tesseract = TesseractMod.default;
   if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
@@ -16971,7 +16971,7 @@ function SplitPdfTool({ onClose }) {
   };
   const downloadZip = async () => {
     const JSZip = (await __vitePreload(async () => {
-      const { default: __vite_default__ } = await import("./jszip.min-BSpVtZxT.js").then((n) => n.j);
+      const { default: __vite_default__ } = await import("./jszip.min-DO5z4Fw9.js").then((n) => n.j);
       return { default: __vite_default__ };
     }, true ? __vite__mapDeps([2,1]) : void 0)).default;
     const zip = new JSZip();
@@ -75736,7 +75736,7 @@ Le ZIP gardera ces noms-là. Continuer ?
     setZipping(true);
     setZipMsg("");
     try {
-      const JSZipMod = await __vitePreload(() => import("./jszip.min-BSpVtZxT.js").then((n) => n.j), true ? __vite__mapDeps([2,1]) : void 0);
+      const JSZipMod = await __vitePreload(() => import("./jszip.min-DO5z4Fw9.js").then((n) => n.j), true ? __vite__mapDeps([2,1]) : void 0);
       const JSZip = JSZipMod.default || JSZipMod;
       const zip = new JSZip();
       for (const f of pdfs) {
@@ -77442,7 +77442,7 @@ function EtatsFinanciers() {
   };
   const exportXLSX = async (_sheetName, buildRows) => {
     const { buildEFExcel } = await __vitePreload(async () => {
-      const { buildEFExcel: buildEFExcel2 } = await import("./efTemplate-Cm7Ia6Z0.js");
+      const { buildEFExcel: buildEFExcel2 } = await import("./efTemplate-CN3pBMyf.js");
       return { buildEFExcel: buildEFExcel2 };
     }, true ? __vite__mapDeps([3,1]) : void 0);
     const buffer = await buildEFExcel({
@@ -77541,7 +77541,7 @@ function EtatsFinanciers() {
   };
   const exportAllEF = async () => {
     const { buildEFExcel } = await __vitePreload(async () => {
-      const { buildEFExcel: buildEFExcel2 } = await import("./efTemplate-Cm7Ia6Z0.js");
+      const { buildEFExcel: buildEFExcel2 } = await import("./efTemplate-CN3pBMyf.js");
       return { buildEFExcel: buildEFExcel2 };
     }, true ? __vite__mapDeps([3,1]) : void 0);
     const buffer = await buildEFExcel({
@@ -79705,7 +79705,7 @@ Réponds TOUJOURS en JSON valide (objet, tableau, ou null) sans aucun texte avan
     console.log("[ACHATS] Mode PDF - extraction texte...");
     try {
       const pdfResult = await (await __vitePreload(async () => {
-        const { extractFromPDF } = await import("./achatsParser-DGkQitSx.js");
+        const { extractFromPDF } = await import("./achatsParser-Bw5pG-O_.js");
         return { extractFromPDF };
       }, true ? __vite__mapDeps([4,0,1]) : void 0)).extractFromPDF(file);
       text = pdfResult.text;
@@ -79796,7 +79796,7 @@ ${prompt2}`;
   if (allInvoices.length === 0 && isImage) {
     console.log("[ACHATS] Fallback Tesseract + Text AI...");
     try {
-      const Tesseract = await __vitePreload(() => import("./index-DpJ1sdK9.js").then((n) => n.i), true ? __vite__mapDeps([0,1]) : void 0);
+      const Tesseract = await __vitePreload(() => import("./index-CkCyegr4.js").then((n) => n.i), true ? __vite__mapDeps([0,1]) : void 0);
       const result = await Tesseract.default.recognize(file, "fra+ara");
       text = result.data.text;
       confidence = result.data.confidence;
@@ -79817,7 +79817,7 @@ ${prompt2}`,
   if (allInvoices.length === 0 && text.replace(/\s/g, "").length >= 30) {
     console.log("[ACHATS] Fallback regex parseInvoiceText");
     const parsed = (await __vitePreload(async () => {
-      const { parseInvoiceText } = await import("./achatsParser-DGkQitSx.js");
+      const { parseInvoiceText } = await import("./achatsParser-Bw5pG-O_.js");
       return { parseInvoiceText };
     }, true ? __vite__mapDeps([4,0,1]) : void 0)).parseInvoiceText(text, true);
     if (parsed.numero || parsed.fournisseur || parsed.ttc > 0) {
@@ -82815,7 +82815,6 @@ function MesHeures({ userId, title, exercice } = {}) {
     setDayDetail(null);
   }, [view, userId, exercice]);
   const openDay = async (date) => {
-    if (!userId) return;
     if (selectedDay === date) {
       setSelectedDay(null);
       setDayDetail(null);
@@ -82824,7 +82823,11 @@ function MesHeures({ userId, title, exercice } = {}) {
     setSelectedDay(date);
     setDayLoading(true);
     try {
-      const d = await orgApi.getComptableHoursDay(userId, date);
+      const userId2 = (
+        /* récupéré via getSession */
+        ""
+      );
+      const d = await orgApi.getComptableHoursDay(userId2, date);
       setDayDetail(d);
     } catch {
       setDayDetail({ error: "Impossible de charger le détail." });
@@ -84068,6 +84071,7 @@ function ExerciceSelect({ value, options, onChange, allowAll = false }) {
   ] });
 }
 function OrgDashboardComptable() {
+  var _a2;
   const [searchParams, setSearchParams] = useSearchParams();
   const [clients, setClients] = reactExports.useState([]);
   const [myGrants, setMyGrants] = reactExports.useState([]);
@@ -84148,8 +84152,8 @@ function OrgDashboardComptable() {
     }
   };
   const filtered = clients.filter((c) => {
-    var _a2;
-    return !search || c.name.toLowerCase().includes(search.toLowerCase()) || ((_a2 = c.matricule_fiscal) == null ? void 0 : _a2.includes(search));
+    var _a3;
+    return !search || c.name.toLowerCase().includes(search.toLowerCase()) || ((_a3 = c.matricule_fiscal) == null ? void 0 : _a3.includes(search));
   }).sort((a, b) => {
     const pa = a.progress ?? Number.MAX_SAFE_INTEGER;
     const pb = b.progress ?? Number.MAX_SAFE_INTEGER;
@@ -84159,48 +84163,48 @@ function OrgDashboardComptable() {
   });
   const grantsVisible = myGrants.filter((g) => !g.exercice || g.exercice === exercice);
   const sumTotal = clients.reduce((s, c) => {
-    var _a2;
-    return s + (((_a2 = c.task_stats) == null ? void 0 : _a2.total) || 0);
+    var _a3;
+    return s + (((_a3 = c.task_stats) == null ? void 0 : _a3.total) || 0);
   }, 0);
   const sumFait = clients.reduce((s, c) => {
-    var _a2;
-    return s + (((_a2 = c.task_stats) == null ? void 0 : _a2.fait) || 0);
+    var _a3;
+    return s + (((_a3 = c.task_stats) == null ? void 0 : _a3.fait) || 0);
   }, 0);
   const sumBloque = clients.reduce((s, c) => {
-    var _a2;
-    return s + (((_a2 = c.task_stats) == null ? void 0 : _a2.bloque_client) || 0);
+    var _a3;
+    return s + (((_a3 = c.task_stats) == null ? void 0 : _a3.bloque_client) || 0);
   }, 0);
   const blockedClients = clients.filter((c) => {
-    var _a2;
-    return (((_a2 = c.task_stats) == null ? void 0 : _a2.bloque_client) || 0) > 0;
+    var _a3;
+    return (((_a3 = c.task_stats) == null ? void 0 : _a3.bloque_client) || 0) > 0;
   }).length;
   const docsTotal = clients.reduce((s, c) => {
-    var _a2;
-    return s + (((_a2 = c.doc_stats) == null ? void 0 : _a2.total) || 0);
+    var _a3;
+    return s + (((_a3 = c.doc_stats) == null ? void 0 : _a3.total) || 0);
   }, 0);
   const docsRecus = clients.reduce((s, c) => {
-    var _a2;
-    return s + (((_a2 = c.doc_stats) == null ? void 0 : _a2.received) || 0);
+    var _a3;
+    return s + (((_a3 = c.doc_stats) == null ? void 0 : _a3.received) || 0);
   }, 0);
   const docsMissing = Math.max(0, docsTotal - docsRecus);
   const closedClients = clients.filter((c) => {
-    var _a2;
-    return ((_a2 = c.dossier_actuel) == null ? void 0 : _a2.status) === "cloture";
+    var _a3;
+    return ((_a3 = c.dossier_actuel) == null ? void 0 : _a3.status) === "cloture";
   }).length;
   const clientsWithProg = clients.filter((c) => c.progress !== null);
   const avgProgress = clientsWithProg.length > 0 ? Math.round(clientsWithProg.reduce((s, c) => s + (c.progress || 0), 0) / clientsWithProg.length * 10) / 10 : 0;
   const sumValidated = clients.reduce((s, c) => {
-    var _a2;
-    return s + (((_a2 = c.verify_counts) == null ? void 0 : _a2.validated) || 0);
+    var _a3;
+    return s + (((_a3 = c.verify_counts) == null ? void 0 : _a3.validated) || 0);
   }, 0);
   const sumPending = clients.reduce((s, c) => {
-    var _a2;
-    return s + (((_a2 = c.verify_counts) == null ? void 0 : _a2.pending) || 0);
+    var _a3;
+    return s + (((_a3 = c.verify_counts) == null ? void 0 : _a3.pending) || 0);
   }, 0);
   const validationRate = verifyRate({ validated: sumValidated, pending: sumPending });
   const dossierSeconds = clients.reduce((s, c) => {
-    var _a2;
-    return s + (((_a2 = c.dossier_actuel) == null ? void 0 : _a2.total_time_seconds) || 0);
+    var _a3;
+    return s + (((_a3 = c.dossier_actuel) == null ? void 0 : _a3.total_time_seconds) || 0);
   }, 0);
   const dossierTimeLabel = `${Math.floor(dossierSeconds / 3600)}h${String(Math.floor(dossierSeconds % 3600 / 60)).padStart(2, "0")}`;
   if (loading) return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "space-y-4", children: [
@@ -84339,7 +84343,7 @@ function OrgDashboardComptable() {
     /* @__PURE__ */ jsxRuntimeExports.jsx(NouvellesTaches, { exercice }),
     /* @__PURE__ */ jsxRuntimeExports.jsx(TagsCollaboration, {}),
     /* @__PURE__ */ jsxRuntimeExports.jsx(TagsRecus, {}),
-    /* @__PURE__ */ jsxRuntimeExports.jsx(MesHeures, { exercice }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx(MesHeures, { exercice, userId: (_a2 = authState.user) == null ? void 0 : _a2.id }),
     /* @__PURE__ */ jsxRuntimeExports.jsx(TempsInterne, {}),
     /* @__PURE__ */ jsxRuntimeExports.jsx(OrgAlerts, {}),
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
