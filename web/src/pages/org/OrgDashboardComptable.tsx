@@ -61,6 +61,8 @@ export default function OrgDashboardComptable() {
     Promise.allSettled([orgApi.getClients(exercice), orgApi.getMyGrants(), orgApi.getExercices(), orgApi.getMyTimers()])
       .then(([rc, rg, rex, rt]) => {
         if (seq !== loadSeqRef.current) return; // reponse perimee : ignorer
+        // Track errors from ALL requests, not just clients
+        const hasError = rc.status !== 'fulfilled' || rg.status !== 'fulfilled' || rex.status !== 'fulfilled' || rt.status !== 'fulfilled';
         if (rc.status === 'fulfilled') setClients(rc.value);
         if (rg.status === 'fulfilled') setMyGrants(rg.value);
         if (rex.status === 'fulfilled') {
@@ -70,8 +72,10 @@ export default function OrgDashboardComptable() {
           if (list.length && !list.includes(exercice)) setExercice(list[0]);
         }
         if (rt.status === 'fulfilled') setMyTimers(rt.value.timers || []);
-        [rc, rg, rex].forEach(r => { if (r.status === 'rejected') console.error(r.reason); });
-        setLoadError(rc.status !== 'fulfilled');
+        // Show error if ANY request failed
+        setLoadError(hasError);
+        // Log all errors for debugging
+        [rc, rg, rex, rt].forEach(r => { if (r.status === 'rejected') console.error('Load error:', r.reason); });
       })
       .finally(() => { if (seq === loadSeqRef.current) setLoading(false); });
   };
