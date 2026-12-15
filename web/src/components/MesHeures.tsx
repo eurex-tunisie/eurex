@@ -14,7 +14,7 @@ type View = 'days' | 'month' | 'year' | 'all';
 // Sans props : mes heures (/me/hours). Avec userId : heures d'un comptable (/comptables/{id}/hours).
 // exercice optionnel : filtre sur l'exercice choisi au dashboard (l'API force alors la vue annee).
 // Auto-suffisant : fetch au montage + rafraichissement 60s (pausé si onglet cache).
-export default function MesHeures({ userId, title, exercice }: { userId?: string; title?: string; exercice?: number | null } = {}) {
+export default function MesHeures({ userId, title, exercice, userRole }: { userId?: string; title?: string; exercice?: number | null; userRole?: string } = {}) {
   const [view, setView] = useState<View>('days');
   const [hours, setHours] = useState<OrgMyHours | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -38,7 +38,10 @@ export default function MesHeures({ userId, title, exercice }: { userId?: string
       // l'API impose la vue "annee" sur un exercice passe : on aligne les onglets
       if (h && h.view && h.view !== v) setView(h.view as View);
       setHours(h);
-    }).catch(() => {});
+    }).catch((e) => {
+      console.error('Erreur chargement heures :', e);
+      setHours(null);
+    });
 
   useEffect(() => { fetchHours(view); setSelectedDay(null); setDayDetail(null); }, [view, userId, exercice]);
 

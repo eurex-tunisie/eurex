@@ -262,7 +262,7 @@ export default function OrgDashboardComptable() {
       <TagsRecus />
 
       {/* Mes heures — realises vs norme 8h30 (lun-ven), repos sam-dim, solde net */}
-      <MesHeures exercice={exercice} />
+      <MesHeures exercice={exercice} userId={authState.user?.id} userRole={authState.user?.role} />
       {/* Temps interne (reunion, informatique) : compte dans Mes heures */}
       <TempsInterne />
 
