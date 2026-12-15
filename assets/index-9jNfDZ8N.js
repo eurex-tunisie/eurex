@@ -1,4 +1,4 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/index-BE0BSWXW.js","assets/_commonjs-dynamic-modules-TGKdzP3c.js","assets/jszip.min-By6NiU2N.js","assets/efTemplate-DrExePo3.js","assets/achatsParser-B05oocTP.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/index-Cj-IC7I6.js","assets/_commonjs-dynamic-modules-TGKdzP3c.js","assets/jszip.min-DnrQrVTv.js","assets/efTemplate-P9miPGL6.js","assets/achatsParser-04ryBLFO.js"])))=>i.map(i=>d[i]);
 var __defProp = Object.defineProperty;
 var __typeError = (msg) => {
   throw TypeError(msg);
@@ -16689,7 +16689,7 @@ async function splitPdfFile(file, onProgress) {
   const [{ PDFDocument: PDFDocument2 }, pdfjsLib, TesseractMod] = await Promise.all([
     __vitePreload(() => Promise.resolve().then(() => index), true ? [] : void 0),
     __vitePreload(() => Promise.resolve().then(() => pdf), true ? void 0 : void 0),
-    __vitePreload(() => import("./index-BE0BSWXW.js").then((n) => n.i), true ? __vite__mapDeps([0,1]) : void 0)
+    __vitePreload(() => import("./index-Cj-IC7I6.js").then((n) => n.i), true ? __vite__mapDeps([0,1]) : void 0)
   ]);
   const Tesseract = TesseractMod.default;
   if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
@@ -16971,7 +16971,7 @@ function SplitPdfTool({ onClose }) {
   };
   const downloadZip = async () => {
     const JSZip = (await __vitePreload(async () => {
-      const { default: __vite_default__ } = await import("./jszip.min-By6NiU2N.js").then((n) => n.j);
+      const { default: __vite_default__ } = await import("./jszip.min-DnrQrVTv.js").then((n) => n.j);
       return { default: __vite_default__ };
     }, true ? __vite__mapDeps([2,1]) : void 0)).default;
     const zip = new JSZip();
@@ -75736,7 +75736,7 @@ Le ZIP gardera ces noms-là. Continuer ?
     setZipping(true);
     setZipMsg("");
     try {
-      const JSZipMod = await __vitePreload(() => import("./jszip.min-By6NiU2N.js").then((n) => n.j), true ? __vite__mapDeps([2,1]) : void 0);
+      const JSZipMod = await __vitePreload(() => import("./jszip.min-DnrQrVTv.js").then((n) => n.j), true ? __vite__mapDeps([2,1]) : void 0);
       const JSZip = JSZipMod.default || JSZipMod;
       const zip = new JSZip();
       for (const f of pdfs) {
@@ -77442,7 +77442,7 @@ function EtatsFinanciers() {
   };
   const exportXLSX = async (_sheetName, buildRows) => {
     const { buildEFExcel } = await __vitePreload(async () => {
-      const { buildEFExcel: buildEFExcel2 } = await import("./efTemplate-DrExePo3.js");
+      const { buildEFExcel: buildEFExcel2 } = await import("./efTemplate-P9miPGL6.js");
       return { buildEFExcel: buildEFExcel2 };
     }, true ? __vite__mapDeps([3,1]) : void 0);
     const buffer = await buildEFExcel({
@@ -77541,7 +77541,7 @@ function EtatsFinanciers() {
   };
   const exportAllEF = async () => {
     const { buildEFExcel } = await __vitePreload(async () => {
-      const { buildEFExcel: buildEFExcel2 } = await import("./efTemplate-DrExePo3.js");
+      const { buildEFExcel: buildEFExcel2 } = await import("./efTemplate-P9miPGL6.js");
       return { buildEFExcel: buildEFExcel2 };
     }, true ? __vite__mapDeps([3,1]) : void 0);
     const buffer = await buildEFExcel({
@@ -79705,7 +79705,7 @@ Réponds TOUJOURS en JSON valide (objet, tableau, ou null) sans aucun texte avan
     console.log("[ACHATS] Mode PDF - extraction texte...");
     try {
       const pdfResult = await (await __vitePreload(async () => {
-        const { extractFromPDF } = await import("./achatsParser-B05oocTP.js");
+        const { extractFromPDF } = await import("./achatsParser-04ryBLFO.js");
         return { extractFromPDF };
       }, true ? __vite__mapDeps([4,0,1]) : void 0)).extractFromPDF(file);
       text = pdfResult.text;
@@ -79796,7 +79796,7 @@ ${prompt2}`;
   if (allInvoices.length === 0 && isImage) {
     console.log("[ACHATS] Fallback Tesseract + Text AI...");
     try {
-      const Tesseract = await __vitePreload(() => import("./index-BE0BSWXW.js").then((n) => n.i), true ? __vite__mapDeps([0,1]) : void 0);
+      const Tesseract = await __vitePreload(() => import("./index-Cj-IC7I6.js").then((n) => n.i), true ? __vite__mapDeps([0,1]) : void 0);
       const result = await Tesseract.default.recognize(file, "fra+ara");
       text = result.data.text;
       confidence = result.data.confidence;
@@ -79817,7 +79817,7 @@ ${prompt2}`,
   if (allInvoices.length === 0 && text.replace(/\s/g, "").length >= 30) {
     console.log("[ACHATS] Fallback regex parseInvoiceText");
     const parsed = (await __vitePreload(async () => {
-      const { parseInvoiceText } = await import("./achatsParser-B05oocTP.js");
+      const { parseInvoiceText } = await import("./achatsParser-04ryBLFO.js");
       return { parseInvoiceText };
     }, true ? __vite__mapDeps([4,0,1]) : void 0)).parseInvoiceText(text, true);
     if (parsed.numero || parsed.fournisseur || parsed.ttc > 0) {
@@ -82859,7 +82859,7 @@ function MesHeures({ userId, title, exercice } = {}) {
     "+",
     fmtHm2(overtime)
   ] }) : rest ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-gray-300", children: "—" }) : missing > 0 ? /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-rose-500 font-semibold", children: fmtHm2(missing) }) : /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-green-600 font-semibold", children: "✓ atteint" });
-  if (!hours) return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "card rounded-2xl p-4 flex items-center justify-center py-8", children: /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "inline-block w-6 h-6 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" }) });
+  if (!hours) return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "card rounded-2xl p-4 py-8 text-center", children: /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "text-gray-500 text-sm", children: "Aucune donnée d'heures chargée. Connectez‑vous ou réessayez plus tard." }) });
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `card rounded-2xl ${min ? "px-3 py-1.5" : "p-4"}`, "data-testid": "mes-heures", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: `flex items-center justify-between flex-wrap gap-2 ${min ? "" : "mb-3"}`, children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs("h3", { className: "text-sm font-semibold text-gray-700 flex items-center gap-1.5", children: [
