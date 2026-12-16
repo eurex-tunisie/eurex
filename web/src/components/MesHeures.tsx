@@ -63,6 +63,49 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
     XLSX.writeFile(wb, `detail-jour_${selectedDay}.xlsx`);
   };
 
+  // Export Excel des heures selon la vue active (jours/mois/annee/historique)
+  const exportAllHoursExcel = () => {
+    if (!hours) return;
+    const rows: any[] = [];
+    const fmtH = (sec?: number) => Math.round((sec || 0) / 3600 * 100) / 100;
+
+    if (view === 'year') {
+      // Vue Année : mois par mois
+      (hours.months || []).forEach(m => {
+        rows.push({
+          Mois: MONTH_LABELS[m.month - 1],
+          'Réalisé (h)': fmtH(m.worked_seconds),
+          'Norme (h)': fmtH(m.norm_seconds),
+          'Écart (h)': fmtH(m.overtime_seconds - m.missing_seconds),
+          'Dépassement (h)': fmtH(m.overtime_seconds),
+          'Manque (h)': fmtH(m.missing_seconds),
+        });
+      });
+    } else {
+      // Vues Jours/Mois/Historique : jour par jour
+      const days = view === 'all' ? [...hours.days].reverse() : hours.days;
+      (days || []).forEach(d => {
+        const ecart = (d.overtime_seconds || 0) - (d.missing_seconds || 0);
+        rows.push({
+          Date: d.date,
+          Jour: fmtDay(d),
+          'Réalisé (h)': fmtH(d.worked_seconds),
+          'Norme (h)': fmtH(d.norm_seconds),
+          'Écart (h)': fmtH(ecart),
+          'État': d.rest ? 'Repos' : ecart > 0 ? 'Dépassement' : ecart < 0 ? 'Manque' : 'À jour',
+        });
+      });
+    }
+
+    if (rows.length === 0) { alert('Aucune donnée à exporter.'); return; }
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    const sheetName = view === 'days' ? 'Semaine' : view === 'month' ? 'Mois' : view === 'year' ? 'Année' : 'Historique';
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+    const fileName = view === 'days' ? 'semaine' : view === 'month' ? 'mois' : view === 'year' ? 'annee' : 'historique';
+    XLSX.writeFile(wb, `mes-heures_${fileName}_${exercice || 'tout'}.xlsx`);
+  };
+
   const fetchHours = (v: View) => {
     const isExpert = userId && userRole === 'expert';
     return (isExpert ? orgApi.getComptableHours(userId, v, exercice) : orgApi.getMyHours(v, exercice)).then(h => {
@@ -205,17 +248,27 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
           ))}
         </div>
         )}
-        {/* Export CSV (meme perimetre que la carte) */}
+        {/* Export CSV et Excel (meme perimetre que la carte) */}
         {!min && (
-          <button
-            onClick={doExport}
-            disabled={exporting}
-            data-testid="heures-export"
-            title="Exporter les heures en CSV (séparateur « ; », ouvrable dans Excel)"
-            className="btn btn-outline px-2.5 py-1 rounded-lg text-xs font-medium text-gray-500 disabled:opacity-50"
-          >
-            {exporting ? '…' : '⬇ CSV'}
-          </button>
+          <div className="flex gap-1.5">
+            <button
+              onClick={doExport}
+              disabled={exporting}
+              data-testid="heures-export"
+              title="Exporter les heures en CSV (séparateur « ; », ouvrable dans Excel)"
+              className="btn btn-outline px-2.5 py-1 rounded-lg text-xs font-medium text-gray-500 disabled:opacity-50"
+            >
+              {exporting ? '…' : '⬇ CSV'}
+            </button>
+            <button
+              onClick={exportAllHoursExcel}
+              data-testid="heures-export-excel"
+              title="Exporter les heures en Excel (Date, Réalisé, Norme, Écart, État)"
+              className="btn btn-outline px-2.5 py-1 rounded-lg text-xs font-medium text-gray-500 hover:text-indigo-600 hover:border-indigo-300"
+            >
+              ⬇ Excel
+            </button>
+          </div>
         )}
         <button
           onClick={toggleMin}
