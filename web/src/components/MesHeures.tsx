@@ -54,50 +54,58 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
   // Générer les alertes basées sur les heures
   const getAlerts = (): { id: string; type: 'warning' | 'danger' | 'info'; message: string }[] => {
     if (!hours) return [];
-    const alerts: { id: string; type: 'warning' | 'danger' | 'info'; message: string }[] = [];
-    const data = view === 'year' ? (hours.months || []) : (hours.days || []);
+    try {
+      const alerts: { id: string; type: 'warning' | 'danger' | 'info'; message: string }[] = [];
+      const data = view === 'year' ? (hours.months || []) : (hours.days || []);
 
-    // Alerte dépassement
-    data.forEach((d: any) => {
-      if (d.rest) return;
-      const overtimeH = Math.floor((d.overtime_seconds || 0) / 3600);
-      if (overtimeH >= OVERTIME_ALERT_THRESHOLD) {
-        const label = view === 'year' ? MONTH_LABELS[d.month - 1] : fmtDay(d);
+      // Alerte dépassement
+      data.forEach((d: any) => {
+        if (!d || d.rest) return;
+        const overtimeH = Math.floor((d.overtime_seconds || 0) / 3600);
+        if (overtimeH >= OVERTIME_ALERT_THRESHOLD) {
+          const label = view === 'year' && d.month ? MONTH_LABELS[(d.month - 1) % 12] : (d.date ? fmtDay(d) : '');
+          if (label) {
+            alerts.push({
+              id: `overtime-${d.date || d.month || Math.random()}`,
+              type: overtimeH >= 4 ? 'danger' : 'warning',
+              message: `Dépassement de ${fmtHm(d.overtime_seconds)} le ${label}`,
+            });
+          }
+        }
+      });
+
+      // Alerte manque important
+      const netMissing = hours.totals?.net_missing_seconds || 0;
+      const totalMissing = netMissing / 3600;
+      if (totalMissing >= 8) {
         alerts.push({
-          id: `overtime-${d.date || d.month}`,
-          type: overtimeH >= 4 ? 'danger' : 'warning',
-          message: `Dépassement de ${fmtHm(d.overtime_seconds)} le ${label}`,
+          id: 'net-missing',
+          type: 'danger',
+          message: `Solde net négatif : ${fmtHm(netMissing)} à rattraper`,
+        });
+      } else if (totalMissing >= 4) {
+        alerts.push({
+          id: 'net-missing',
+          type: 'warning',
+          message: `Solde net : ${fmtHm(netMissing)} de manque`,
         });
       }
-    });
 
-    // Alerte manque important
-    const totalMissing = (hours.totals?.net_missing_seconds || 0) / 3600;
-    if (totalMissing >= 8) {
-      alerts.push({
-        id: 'net-missing',
-        type: 'danger',
-        message: `Solde net négatif : ${fmtHm(hours.totals.net_missing_seconds)} à rattraper`,
-      });
-    } else if (totalMissing >= 4) {
-      alerts.push({
-        id: 'net-missing',
-        type: 'warning',
-        message: `Solde net : ${fmtHm(hours.totals.net_missing_seconds)} de manque`,
-      });
+      // Alerte aujourd'hui non pointé (jour ouvré, pas de repos, 0h)
+      const today = hours.today;
+      if (today && !today.rest && (today.norm_seconds || 0) > 0 && (today.worked_seconds || 0) === 0 && today.date) {
+        alerts.push({
+          id: 'today-not-logged',
+          type: 'info',
+          message: `Aucune heure pointée aujourd'hui (${fmtDay(today)})`,
+        });
+      }
+
+      return alerts.filter(a => !dismissedAlerts.has(a.id));
+    } catch (e) {
+      console.error('Erreur génération alertes :', e);
+      return [];
     }
-
-    // Alerte aujourd'hui non pointé (jour ouvré, pas de repos, 0h)
-    const today = hours.today;
-    if (today && !today.rest && (today.norm_seconds || 0) > 0 && (today.worked_seconds || 0) === 0) {
-      alerts.push({
-        id: 'today-not-logged',
-        type: 'info',
-        message: `Aucune heure pointée aujourd'hui (${fmtDay(today)})`,
-      });
-    }
-
-    return alerts.filter(a => !dismissedAlerts.has(a.id));
   };
 
   const dismissAlert = (id: string) => {
@@ -432,18 +440,19 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
         <div className="mt-3 mb-2 overflow-x-auto" data-testid="heures-chart">
           <div className="flex items-end gap-1.5 h-24 min-w-[300px]">
             {(view === 'year' ? (hours.months || []) : (hours.days || [])).map((d: any) => {
+              if (!d) return null;
               const norm = d.norm_seconds || 1;
-              const pct = Math.min(100, Math.round((d.worked_seconds / norm) * 100));
+              const pct = Math.min(100, Math.round((d.worked_seconds || 0) / norm * 100));
               const color = d.rest ? '#e5e7eb'
-                : d.worked_seconds >= norm ? '#22c55e'
-                : d.worked_seconds >= norm / 2 ? '#f59e0b'
+                : (d.worked_seconds || 0) >= norm ? '#22c55e'
+                : (d.worked_seconds || 0) >= norm / 2 ? '#f59e0b'
                 : '#f43f5e';
-              const label = view === 'year' ? MONTH_LABELS[d.month - 1] : fmtDay(d).slice(0, 3);
-              const title = view === 'year'
-                ? `${MONTH_LABELS[d.month - 1]} : ${fmtHm(d.worked_seconds)} / ${fmtHm(d.norm_seconds)}`
-                : `${fmtDay(d)} : ${fmtHm(d.worked_seconds)} / ${fmtHm(d.norm_seconds)}`;
+              const label = view === 'year' && d.month ? MONTH_LABELS[(d.month - 1) % 12] : (d.date && d.dow !== undefined ? fmtDay(d).slice(0, 3) : '');
+              const title = view === 'year' && d.month
+                ? `${MONTH_LABELS[(d.month - 1) % 12]} : ${fmtHm(d.worked_seconds)} / ${fmtHm(d.norm_seconds)}`
+                : d.date && d.dow !== undefined ? `${fmtDay(d)} : ${fmtHm(d.worked_seconds)} / ${fmtHm(d.norm_seconds)}` : '';
               return (
-                <div key={view === 'year' ? `m-${d.month}` : d.date} className="flex-1 flex flex-col items-center gap-0.5 min-w-[32px]" title={title}>
+                <div key={view === 'year' ? `m-${d.month}` : d.date || Math.random()} className="flex-1 flex flex-col items-center gap-0.5 min-w-[32px]" title={title}>
                   <div className="w-full flex items-end justify-center" style={{ height: '72px' }}>
                     <div
                       className="w-3/4 rounded-t transition-all duration-500"
@@ -470,21 +479,28 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
 
       {/* Statistiques avancées */}
       {!min && (() => {
-        const data = view === 'year' ? (hours.months || []) : (hours.days || []);
-        const worked = data.reduce((s: number, d: any) => s + (d.worked_seconds || 0), 0);
-        const norm = data.reduce((s: number, d: any) => s + (d.norm_seconds || 0), 0);
-        const productivity = norm > 0 ? Math.round((worked / norm) * 100) : 0;
-        const nonRestDays = data.filter((d: any) => !d.rest && (d.norm_seconds || 0) > 0);
-        const overtimeDays = nonRestDays.filter((d: any) => (d.overtime_seconds || 0) > 0);
-        const missingDays = nonRestDays.filter((d: any) => (d.missing_seconds || 0) > 0);
-        const bestDay: any = nonRestDays.length > 0 ? nonRestDays.reduce((best: any, d: any) =>
-          ((d.worked_seconds || 0) / (d.norm_seconds || 1)) > ((best.worked_seconds || 0) / (best.norm_seconds || 1)) ? d : best
-        ) : null;
-        const worstDay: any = nonRestDays.length > 0 ? nonRestDays.reduce((worst: any, d: any) =>
-          ((d.worked_seconds || 0) / (d.norm_seconds || 1)) < ((worst.worked_seconds || 0) / (worst.norm_seconds || 1)) ? d : worst
-        ) : null;
+        try {
+          const data = view === 'year' ? (hours.months || []) : (hours.days || []);
+          if (data.length === 0) return null;
+          const worked = data.reduce((s: number, d: any) => s + (d?.worked_seconds || 0), 0);
+          const norm = data.reduce((s: number, d: any) => s + (d?.norm_seconds || 0), 0);
+          const productivity = norm > 0 ? Math.round((worked / norm) * 100) : 0;
+          const nonRestDays = data.filter((d: any) => d && !d.rest && (d.norm_seconds || 0) > 0);
+          const overtimeDays = nonRestDays.filter((d: any) => (d.overtime_seconds || 0) > 0);
+          const missingDays = nonRestDays.filter((d: any) => (d.missing_seconds || 0) > 0);
+          const bestDay: any = nonRestDays.length > 0 ? nonRestDays.reduce((best: any, d: any) =>
+            ((d.worked_seconds || 0) / (d.norm_seconds || 1)) > ((best.worked_seconds || 0) / (best.norm_seconds || 1)) ? d : best
+          ) : null;
+          const worstDay: any = nonRestDays.length > 0 ? nonRestDays.reduce((worst: any, d: any) =>
+            ((d.worked_seconds || 0) / (d.norm_seconds || 1)) < ((worst.worked_seconds || 0) / (worst.norm_seconds || 1)) ? d : worst
+          ) : null;
 
-        if (data.length === 0) return null;
+          const fmtDayLabel = (d: any) => {
+            if (!d) return '—';
+            if (view === 'year' && d.month) return MONTH_LABELS[(d.month - 1) % 12];
+            if (d.date && d.dow !== undefined) return fmtDay(d);
+            return '—';
+          };
 
         return (
           <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2" data-testid="heures-stats">
@@ -503,7 +519,7 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
             <div className="bg-gray-50 rounded-lg px-3 py-2">
               <div className="text-[10px] text-gray-400 uppercase tracking-wide">Meilleur jour</div>
               <div className="text-sm font-bold text-green-600">
-                {bestDay ? (view === 'year' ? MONTH_LABELS[bestDay.month - 1] : fmtDay(bestDay)) : '—'}
+                {fmtDayLabel(bestDay)}
               </div>
               <div className="text-[10px] text-gray-400">
                 {bestDay ? `${fmtHm(bestDay.worked_seconds)} / ${fmtHm(bestDay.norm_seconds)}` : ''}
@@ -512,7 +528,7 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
             <div className="bg-gray-50 rounded-lg px-3 py-2">
               <div className="text-[10px] text-gray-400 uppercase tracking-wide">Pire jour</div>
               <div className="text-sm font-bold text-rose-500">
-                {worstDay ? (view === 'year' ? MONTH_LABELS[worstDay.month - 1] : fmtDay(worstDay)) : '—'}
+                {fmtDayLabel(worstDay)}
               </div>
               <div className="text-[10px] text-gray-400">
                 {worstDay ? `${fmtHm(worstDay.worked_seconds)} / ${fmtHm(worstDay.norm_seconds)}` : ''}
@@ -520,6 +536,10 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
             </div>
           </div>
         );
+        } catch (e) {
+          console.error('Erreur statistiques :', e);
+          return null;
+        }
       })()}
 
       {/* Alertes */}
