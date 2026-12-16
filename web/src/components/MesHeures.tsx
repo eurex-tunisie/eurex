@@ -385,6 +385,60 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
         </div>
       )}
 
+      {/* Statistiques avancées */}
+      {!min && (() => {
+        const data = view === 'year' ? (hours.months || []) : (hours.days || []);
+        const worked = data.reduce((s: number, d: any) => s + (d.worked_seconds || 0), 0);
+        const norm = data.reduce((s: number, d: any) => s + (d.norm_seconds || 0), 0);
+        const productivity = norm > 0 ? Math.round((worked / norm) * 100) : 0;
+        const nonRestDays = data.filter((d: any) => !d.rest && (d.norm_seconds || 0) > 0);
+        const overtimeDays = nonRestDays.filter((d: any) => (d.overtime_seconds || 0) > 0);
+        const missingDays = nonRestDays.filter((d: any) => (d.missing_seconds || 0) > 0);
+        const bestDay: any = nonRestDays.length > 0 ? nonRestDays.reduce((best: any, d: any) =>
+          ((d.worked_seconds || 0) / (d.norm_seconds || 1)) > ((best.worked_seconds || 0) / (best.norm_seconds || 1)) ? d : best
+        ) : null;
+        const worstDay: any = nonRestDays.length > 0 ? nonRestDays.reduce((worst: any, d: any) =>
+          ((d.worked_seconds || 0) / (d.norm_seconds || 1)) < ((worst.worked_seconds || 0) / (worst.norm_seconds || 1)) ? d : worst
+        ) : null;
+
+        if (data.length === 0) return null;
+
+        return (
+          <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2" data-testid="heures-stats">
+            <div className="bg-gray-50 rounded-lg px-3 py-2">
+              <div className="text-[10px] text-gray-400 uppercase tracking-wide">Productivité</div>
+              <div className={`text-lg font-bold ${productivity >= 100 ? 'text-green-600' : productivity >= 80 ? 'text-amber-600' : 'text-rose-500'}`}>
+                {productivity}%
+              </div>
+              <div className="text-[10px] text-gray-400">{fmtHm(worked)} / {fmtHm(norm)}</div>
+            </div>
+            <div className="bg-gray-50 rounded-lg px-3 py-2">
+              <div className="text-[10px] text-gray-400 uppercase tracking-wide">Dépassements</div>
+              <div className="text-lg font-bold text-amber-600">{overtimeDays.length}</div>
+              <div className="text-[10px] text-gray-400">jour{overtimeDays.length > 1 ? 's' : ''} · manque {missingDays.length}</div>
+            </div>
+            <div className="bg-gray-50 rounded-lg px-3 py-2">
+              <div className="text-[10px] text-gray-400 uppercase tracking-wide">Meilleur jour</div>
+              <div className="text-sm font-bold text-green-600">
+                {bestDay ? (view === 'year' ? MONTH_LABELS[bestDay.month - 1] : fmtDay(bestDay)) : '—'}
+              </div>
+              <div className="text-[10px] text-gray-400">
+                {bestDay ? `${fmtHm(bestDay.worked_seconds)} / ${fmtHm(bestDay.norm_seconds)}` : ''}
+              </div>
+            </div>
+            <div className="bg-gray-50 rounded-lg px-3 py-2">
+              <div className="text-[10px] text-gray-400 uppercase tracking-wide">Pire jour</div>
+              <div className="text-sm font-bold text-rose-500">
+                {worstDay ? (view === 'year' ? MONTH_LABELS[worstDay.month - 1] : fmtDay(worstDay)) : '—'}
+              </div>
+              <div className="text-[10px] text-gray-400">
+                {worstDay ? `${fmtHm(worstDay.worked_seconds)} / ${fmtHm(worstDay.norm_seconds)}` : ''}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Detail : jours (vues jours/mois) ou mois (vue annee) */}
       <table className="w-full text-xs mt-3" data-testid="heures-table">
         <thead>
