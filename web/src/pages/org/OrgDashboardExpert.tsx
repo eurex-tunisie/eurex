@@ -9,6 +9,8 @@ import OrgAlerts from '../../components/OrgAlerts';
 import MesHeures from '../../components/MesHeures';
 import TempsInterne from '../../components/TempsInterne';
 import NouvellesTaches from '../../components/NouvellesTaches';
+import TachesEnRetard from '../../components/TachesEnRetard';
+import ComparaisonComptables from '../../components/ComparaisonComptables';
 import TagsCollaboration from '../../components/TagsCollaboration';
 import TagsRecus from '../../components/TagsRecus';
 import { EXPORT_LABELS } from '../../lib/orgAlerts';
@@ -763,6 +765,8 @@ export default function OrgDashboardExpert() {
 
       {/* Nouvelles tâches — dernières tâches ajoutées aux dossiers de l'organisation */}
       <NouvellesTaches exercice={exercice} />
+      {/* Tâches en retard — échéances dépassées */}
+      <TachesEnRetard exercice={exercice} />
       {/* Collaboration : taches ou je suis tague (visible si tags) */}
       <TagsCollaboration />
       {/* Tags recus (collaboration) : toast temps reel */}
@@ -955,6 +959,8 @@ export default function OrgDashboardExpert() {
 
       {/* Mes heures (les miennes) — realises vs norme 8h30, solde net de semaine */}
       <MesHeures exercice={exercice} />
+      {/* Comparaison des heures entre comptables (periode : mois choisi) */}
+      <ComparaisonComptables exercice={exercice} />
       <TempsInterne />
 
       {/* Échéances fiscales — alertes dates butoirs */}

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { ChevronUp, ChevronDown } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { orgApi, OrgMyHours } from '../lib/orgApi';
+import { orgApi, OrgMyHours, OrgRecentTask } from '../lib/orgApi';
 import { t } from '../lib/orgI18n';
 import { useCardMin } from '../lib/useCardMin';
 
@@ -26,6 +26,16 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
   const [daySort, setDaySort] = useState<'default' | 'duration' | 'client'>('default');
   const [dismissedAlerts, setDismissedAlerts] = useState<Set<string>>(new Set());
   const { min, toggleMin } = useCardMin('eurex_heures_min');
+
+  // Pointage rapide : mon chrono actif + tâches récentes pour démarrer un chrono
+  const [myTimer, setMyTimer] = useState<{ task_id: string; started_at: string; task_label: string; dossier_id: string; client_name: string } | null>(null);
+  const [timerTasks, setTimerTasks] = useState<OrgRecentTask[]>([]);
+  const [timerBusy, setTimerBusy] = useState(false);
+  const [, setTick] = useState(0);
+  // Objectif mensuel d'heures (persisté en localStorage, modifiable au clic)
+  const [objectifH, setObjectifH] = useState<number | null>(() => {
+    try { const v = localStorage.getItem('eurex_heures_objectif'); const n = v ? Number(v) : 0; return n > 0 ? n : null; } catch { return null; }
+  });
 
   // Swipe pour changer de période (mobile)
   const touchStartX = useRef<number | null>(null);
@@ -110,6 +120,61 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
 
   const dismissAlert = (id: string) => {
     setDismissedAlerts(prev => new Set(prev).add(id));
+  };
+
+  // --- Pointage rapide ---
+  // On ne pointe que sur SA propre fiche (pas quand un superviseur regarde un comptable)
+  const viewingOther = !!userId && userRole !== 'comptable';
+  const pullTimers = () => {
+    if (viewingOther) return;
+    orgApi.getMyTimers().then(r => setMyTimer((r.timers || [])[0] || null)).catch(() => {});
+    orgApi.getMyRecentTasks(30, exercice).then(r => setTimerTasks(r.tasks || [])).catch(() => {});
+  };
+  useEffect(() => {
+    if (viewingOther) return;
+    pullTimers();
+    // Rafraîchissement 30s (pause onglet caché), comme les autres sondeurs de l'app
+    const iv = setInterval(() => { if (!document.hidden) pullTimers(); }, 30000);
+    const onFocus = () => pullTimers();
+    window.addEventListener('focus', onFocus);
+    return () => { clearInterval(iv); window.removeEventListener('focus', onFocus); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewingOther, exercice]);
+  // Tick 1s uniquement pendant un chrono actif (compteur live)
+  useEffect(() => {
+    if (!myTimer) return;
+    const iv = setInterval(() => setTick(t => t + 1), 1000);
+    return () => clearInterval(iv);
+  }, [myTimer]);
+
+  const fmtElapsed = (startedAt: string) => {
+    const ms = Date.now() - Date.parse(String(startedAt).replace(' ', 'T') + 'Z');
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${p(Math.floor(s / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
+  };
+
+  const stopMyTimer = async () => {
+    if (!myTimer || timerBusy) return;
+    setTimerBusy(true);
+    try {
+      await orgApi.stopTimer(myTimer.dossier_id, myTimer.task_id);
+      setMyTimer(null);
+      fetchHours(view); // rafraîchir les heures affichées
+    } catch (e: any) { alert(e?.message || 'Arrêt du chrono impossible'); }
+    setTimerBusy(false);
+  };
+
+  const startTimerFrom = async (taskId: string) => {
+    if (!taskId || timerBusy) return;
+    const task = timerTasks.find(x => x.id === taskId);
+    if (!task) return;
+    setTimerBusy(true);
+    try {
+      await orgApi.startTimer(task.dossier_id, task.id);
+      pullTimers();
+    } catch (e: any) { alert(e?.message || 'Démarrage du chrono impossible'); }
+    setTimerBusy(false);
   };
 
   // Export CSV des heures (même périmètre que la carte : moi, ou ce comptable si userId)
@@ -366,6 +431,39 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
           ))}
         </div>
         )}
+        {/* Pointage rapide : chrono actif ou demarrage depuis les taches recentes */}
+        {!min && !viewingOther && (
+          <div className="flex items-center gap-1.5" data-testid="heures-pointage">
+            {myTimer ? (
+              <button
+                onClick={stopMyTimer}
+                disabled={timerBusy}
+                data-testid="heures-timer-stop"
+                title={`Chrono actif sur « ${myTimer.task_label} » (${myTimer.client_name}) — cliquer pour arrêter`}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 disabled:opacity-50"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-red-600 animate-pulse" />
+                {myTimer.task_label}
+                <span className="font-mono">{fmtElapsed(myTimer.started_at)}</span>
+                ⏹
+              </button>
+            ) : (
+              <select
+                value=""
+                onChange={(e) => startTimerFrom(e.target.value)}
+                disabled={timerBusy || timerTasks.length === 0}
+                data-testid="heures-timer-start"
+                title="Démarrer le chrono sur une tâche récente"
+                className="px-2 py-1 rounded-lg text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 cursor-pointer disabled:opacity-50"
+              >
+                <option value="">{timerTasks.length === 0 ? '▶ Pointer' : '▶ Pointer…'}</option>
+                {timerTasks.map(tk => (
+                  <option key={tk.id} value={tk.id}>{tk.label} — {tk.client_name}</option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
         {/* Export CSV et Excel (meme perimetre que la carte) */}
         {!min && (
           <div className="flex gap-1.5">
@@ -437,6 +535,44 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
           }}
         />
       </div>
+
+      {/* Objectif mensuel : progression vs cible (clic = modifier) */}
+      {!min && !viewingOther && (() => {
+        const cm = (hours.months || []).find((m: any) => m.is_current);
+        const worked = cm ? (cm.worked_seconds || 0) : (view === 'month' ? (hours.totals?.worked_seconds || 0) : null);
+        if (worked == null) return null; // pas de donnée mensuelle fiable dans cette vue
+        const targetSec = (objectifH || 0) * 3600;
+        const pct = targetSec > 0 ? Math.min(100, Math.round((worked / targetSec) * 100)) : 0;
+        const color = targetSec <= 0 ? '#d1d5db' : pct >= 100 ? '#22c55e' : pct >= 70 ? '#f59e0b' : '#6366f1';
+        const editObjectif = () => {
+          const v = prompt('Objectif mensuel en heures (ex : 160) — laisser vide pour supprimer', objectifH != null ? String(objectifH) : '');
+          if (v === null) return;
+          const n = Number(String(v).replace(',', '.'));
+          const next = v.trim() === '' || !(n > 0) ? null : n;
+          setObjectifH(next);
+          try {
+            if (next == null) localStorage.removeItem('eurex_heures_objectif');
+            else localStorage.setItem('eurex_heures_objectif', String(next));
+          } catch { /* ignore */ }
+        };
+        return (
+          <div
+            className="mt-2 flex items-center gap-2 text-[11px] cursor-pointer select-none"
+            data-testid="heures-objectif"
+            onClick={editObjectif}
+            title="Cliquer pour modifier l'objectif mensuel"
+          >
+            <span className="text-gray-500 shrink-0">🎯 Objectif {objectifH != null ? `${objectifH}h` : '(définir)'}</span>
+            <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden min-w-[60px]">
+              <div className="h-full rounded-full transition-all duration-500" style={{ width: `${pct}%`, background: color }} />
+            </div>
+            <span className="font-mono font-semibold text-gray-600 shrink-0">
+              {fmtHm(worked)}{objectifH != null ? ` / ${objectifH}h` : ''}
+            </span>
+            <span className="text-[9px] text-gray-400">✎</span>
+          </div>
+        );
+      })()}
 
       {/* Graphique : barres verticales realise vs norme (toutes vues) */}
       {(view === 'year' ? (hours.months || []) : (hours.days || [])).length > 0 && (
