@@ -343,7 +343,7 @@ export default function OrgComptableDetail() {
       {tab === 'time' && (
         <div className="space-y-2">
           {/* Heures du comptable : jours / mois / annee (norme 8h30, solde net) */}
-          <MesHeures userId={id} title={`Heures de ${c.full_name}`} />
+          <MesHeures userId={id} title={`Heures de ${c.full_name}`} userRole={state.user?.role} />
           {time_entries.length === 0 && <p className="text-center text-gray-400 py-8">Aucune entrée temps</p>}
           {time_entries.map((te: any) => (
             <div key={te.id} className="card p-3 flex items-center gap-3">

@@ -215,8 +215,10 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
   };
 
   const fetchHours = (v: View) => {
-    const isExpert = userId && userRole === 'expert';
-    return (isExpert ? orgApi.getComptableHours(userId, v, exercice) : orgApi.getMyHours(v, exercice)).then(h => {
+    // Avec userId : heures d'un autre utilisateur (fiche comptable) → endpoint superviseur.
+    // Sans userId, ou avec role 'comptable' (sa propre fiche) → mes heures.
+    const isSupervisorView = !!userId && userRole !== 'comptable';
+    return (isSupervisorView ? orgApi.getComptableHours(userId, v, exercice) : orgApi.getMyHours(v, exercice)).then(h => {
       // l'API impose la vue "annee" sur un exercice passe : on aligne les onglets
       if (h && h.view && h.view !== v) setView(h.view as View);
       setHours(h);
@@ -236,8 +238,9 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
     setDaySearch('');
     setDaySort('default');
     try {
-      const isExpert = userRole === 'expert';
-      if (isExpert) {
+      // Fiche d'un autre (userId présent, role != 'comptable') → endpoint superviseur
+      const isSupervisorView = userRole !== 'comptable';
+      if (isSupervisorView) {
         const d = await orgApi.getComptableHoursDay(userId, date);
         setDayDetail(d);
       } else {
