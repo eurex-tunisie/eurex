@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { ChevronUp, ChevronDown } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import { orgApi, OrgMyHours } from '../lib/orgApi';
 import { t } from '../lib/orgI18n';
 import { useCardMin } from '../lib/useCardMin';
@@ -31,6 +32,35 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
       orgApi.downloadCsv(csv, `${userId ? 'comptable_' : 'mes-heures_'}${exercice || 'tout'}.csv`);
     } catch (e: any) { alert(e.message); }
     setExporting(false);
+  };
+
+  // Export Excel du détail jour : Date, Client, Durée (heures), Type de mission
+  const exportDayExcel = () => {
+    if (!dayDetail || dayDetail.error) return;
+    const rows: any[] = [];
+    // Tâches
+    (dayDetail.task_entries || []).forEach((e: any) => {
+      rows.push({
+        Date: selectedDay,
+        Client: e.client_name || '',
+        'Durée (h)': Math.round((e.duration_seconds || 0) / 3600 * 100) / 100,
+        'Type de mission': e.task_label || 'Tâche',
+      });
+    });
+    // Temps interne
+    (dayDetail.internal_entries || []).forEach((e: any) => {
+      rows.push({
+        Date: selectedDay,
+        Client: 'Interne',
+        'Durée (h)': Math.round((e.duration_seconds || 0) / 3600 * 100) / 100,
+        'Type de mission': e.category || 'Interne',
+      });
+    });
+    if (rows.length === 0) { alert('Aucune donnée à exporter.'); return; }
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, `Jour ${selectedDay}`);
+    XLSX.writeFile(wb, `detail-jour_${selectedDay}.xlsx`);
   };
 
   const fetchHours = (v: View) => {
@@ -339,8 +369,18 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
           {!dayLoading && dayDetail?.error && <div className="text-xs text-red-500">{dayDetail.error}</div>}
           {!dayLoading && dayDetail && !dayDetail.error && (
             <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="text-[11px] font-medium text-gray-500">Tâches / dossiers</div>
+                <button
+                  onClick={exportDayExcel}
+                  data-testid="heures-day-export"
+                  title="Exporter le détail du jour en Excel (Date, Client, Durée, Type de mission)"
+                  className="btn btn-outline px-2 py-0.5 rounded text-[10px] font-medium text-gray-500 hover:text-indigo-600 hover:border-indigo-300"
+                >
+                  ⬇ Excel
+                </button>
+              </div>
               <div>
-                <div className="text-[11px] font-medium text-gray-500 mb-1">Tâches / dossiers</div>
                 {(dayDetail.task_entries || []).length === 0 ? (
                   <div className="text-xs text-gray-400">Aucune entrée tâche.</div>
                 ) : (
