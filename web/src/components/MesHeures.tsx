@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { ChevronUp, ChevronDown } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { orgApi, OrgMyHours } from '../lib/orgApi';
@@ -24,7 +24,85 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
   const [dayLoading, setDayLoading] = useState(false);
   const [daySearch, setDaySearch] = useState('');
   const [daySort, setDaySort] = useState<'default' | 'duration' | 'client'>('default');
+  const [dismissedAlerts, setDismissedAlerts] = useState<Set<string>>(new Set());
   const { min, toggleMin } = useCardMin('eurex_heures_min');
+
+  // Swipe pour changer de période (mobile)
+  const touchStartX = useRef<number | null>(null);
+  const viewOrder: View[] = ['days', 'month', 'year', 'all'];
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    touchStartX.current = e.touches[0].clientX;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (touchStartX.current === null) return;
+    const diff = touchStartX.current - e.changedTouches[0].clientX;
+    touchStartX.current = null;
+    if (Math.abs(diff) < 50) return; // Seuil minimum de swipe
+    const currentIndex = viewOrder.indexOf(view);
+    if (diff > 0 && currentIndex < viewOrder.length - 1) {
+      setView(viewOrder[currentIndex + 1]); // Swipe gauche → vue suivante
+    } else if (diff < 0 && currentIndex > 0) {
+      setView(viewOrder[currentIndex - 1]); // Swipe droite → vue précédente
+    }
+  };
+
+  // Seuil d'alerte dépassement (en heures)
+  const OVERTIME_ALERT_THRESHOLD = 2;
+
+  // Générer les alertes basées sur les heures
+  const getAlerts = (): { id: string; type: 'warning' | 'danger' | 'info'; message: string }[] => {
+    if (!hours) return [];
+    const alerts: { id: string; type: 'warning' | 'danger' | 'info'; message: string }[] = [];
+    const data = view === 'year' ? (hours.months || []) : (hours.days || []);
+
+    // Alerte dépassement
+    data.forEach((d: any) => {
+      if (d.rest) return;
+      const overtimeH = Math.floor((d.overtime_seconds || 0) / 3600);
+      if (overtimeH >= OVERTIME_ALERT_THRESHOLD) {
+        const label = view === 'year' ? MONTH_LABELS[d.month - 1] : fmtDay(d);
+        alerts.push({
+          id: `overtime-${d.date || d.month}`,
+          type: overtimeH >= 4 ? 'danger' : 'warning',
+          message: `Dépassement de ${fmtHm(d.overtime_seconds)} le ${label}`,
+        });
+      }
+    });
+
+    // Alerte manque important
+    const totalMissing = (hours.totals?.net_missing_seconds || 0) / 3600;
+    if (totalMissing >= 8) {
+      alerts.push({
+        id: 'net-missing',
+        type: 'danger',
+        message: `Solde net négatif : ${fmtHm(hours.totals.net_missing_seconds)} à rattraper`,
+      });
+    } else if (totalMissing >= 4) {
+      alerts.push({
+        id: 'net-missing',
+        type: 'warning',
+        message: `Solde net : ${fmtHm(hours.totals.net_missing_seconds)} de manque`,
+      });
+    }
+
+    // Alerte aujourd'hui non pointé (jour ouvré, pas de repos, 0h)
+    const today = hours.today;
+    if (today && !today.rest && (today.norm_seconds || 0) > 0 && (today.worked_seconds || 0) === 0) {
+      alerts.push({
+        id: 'today-not-logged',
+        type: 'info',
+        message: `Aucune heure pointée aujourd'hui (${fmtDay(today)})`,
+      });
+    }
+
+    return alerts.filter(a => !dismissedAlerts.has(a.id));
+  };
+
+  const dismissAlert = (id: string) => {
+    setDismissedAlerts(prev => new Set(prev).add(id));
+  };
 
   // Export CSV des heures (même périmètre que la carte : moi, ou ce comptable si userId)
   const doExport = async () => {
@@ -233,7 +311,12 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
   );
 
   return (
-    <div className={`card rounded-2xl ${min ? 'px-3 py-1.5' : 'p-4'}`} data-testid="mes-heures">
+    <div
+      className={`card rounded-2xl ${min ? 'px-3 py-1.5' : 'p-4'}`}
+      data-testid="mes-heures"
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+    >
       <div className={`flex items-center justify-between flex-wrap gap-2 ${min ? '' : 'mb-3'}`}>
         <h3 className="text-sm font-semibold text-gray-700 flex items-center gap-1.5">
           ⏱ {title || 'Mes heures'}
@@ -263,7 +346,7 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
               role="tab"
               aria-selected={view === tab.key}
               onClick={() => setView(tab.key)}
-              className={`px-2.5 py-1 rounded text-xs font-medium transition-all ${
+              className={`px-2.5 py-1.5 sm:py-1 rounded text-xs font-medium transition-all ${
                 view === tab.key ? 'bg-white text-purple-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'
               }`}
             >
@@ -346,8 +429,8 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
 
       {/* Graphique : barres verticales realise vs norme (toutes vues) */}
       {(view === 'year' ? (hours.months || []) : (hours.days || [])).length > 0 && (
-        <div className="mt-3 mb-2" data-testid="heures-chart">
-          <div className="flex items-end gap-1.5 h-24">
+        <div className="mt-3 mb-2 overflow-x-auto" data-testid="heures-chart">
+          <div className="flex items-end gap-1.5 h-24 min-w-[300px]">
             {(view === 'year' ? (hours.months || []) : (hours.days || [])).map((d: any) => {
               const norm = d.norm_seconds || 1;
               const pct = Math.min(100, Math.round((d.worked_seconds / norm) * 100));
@@ -360,7 +443,7 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
                 ? `${MONTH_LABELS[d.month - 1]} : ${fmtHm(d.worked_seconds)} / ${fmtHm(d.norm_seconds)}`
                 : `${fmtDay(d)} : ${fmtHm(d.worked_seconds)} / ${fmtHm(d.norm_seconds)}`;
               return (
-                <div key={view === 'year' ? `m-${d.month}` : d.date} className="flex-1 flex flex-col items-center gap-0.5" title={title}>
+                <div key={view === 'year' ? `m-${d.month}` : d.date} className="flex-1 flex flex-col items-center gap-0.5 min-w-[32px]" title={title}>
                   <div className="w-full flex items-end justify-center" style={{ height: '72px' }}>
                     <div
                       className="w-3/4 rounded-t transition-all duration-500"
@@ -438,6 +521,34 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
           </div>
         );
       })()}
+
+      {/* Alertes */}
+      {!min && getAlerts().length > 0 && (
+        <div className="mt-3 space-y-1.5" data-testid="heures-alerts">
+          {getAlerts().map(alert => (
+            <div
+              key={alert.id}
+              className={`flex items-start gap-2 px-3 py-2 rounded-lg text-xs ${
+                alert.type === 'danger' ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                : alert.type === 'warning' ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                : 'bg-blue-50 text-blue-700 border border-blue-200'
+              }`}
+            >
+              <span className="mt-0.5">
+                {alert.type === 'danger' ? '🔴' : alert.type === 'warning' ? '🟡' : '🔵'}
+              </span>
+              <span className="flex-1">{alert.message}</span>
+              <button
+                onClick={() => dismissAlert(alert.id)}
+                className="opacity-50 hover:opacity-100 ml-1"
+                title="Masquer cette alerte"
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Detail : jours (vues jours/mois) ou mois (vue annee) */}
       <table className="w-full text-xs mt-3" data-testid="heures-table">
