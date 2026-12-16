@@ -22,6 +22,8 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [dayDetail, setDayDetail] = useState<any | null>(null);
   const [dayLoading, setDayLoading] = useState(false);
+  const [daySearch, setDaySearch] = useState('');
+  const [daySort, setDaySort] = useState<'default' | 'duration' | 'client'>('default');
   const { min, toggleMin } = useCardMin('eurex_heures_min');
 
   // Export CSV des heures (même périmètre que la carte : moi, ou ce comptable si userId)
@@ -106,6 +108,26 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
     XLSX.writeFile(wb, `mes-heures_${fileName}_${exercice || 'tout'}.xlsx`);
   };
 
+  // Filtrer et trier les tâches du détail jour
+  const getFilteredTasks = () => {
+    let tasks = dayDetail?.task_entries || [];
+    // Filtrer par recherche (client ou nom de tâche)
+    if (daySearch) {
+      const search = daySearch.toLowerCase();
+      tasks = tasks.filter((t: any) =>
+        (t.client_name || '').toLowerCase().includes(search) ||
+        (t.task_label || '').toLowerCase().includes(search)
+      );
+    }
+    // Trier
+    if (daySort === 'duration') {
+      tasks = [...tasks].sort((a: any, b: any) => (b.duration_seconds || 0) - (a.duration_seconds || 0));
+    } else if (daySort === 'client') {
+      tasks = [...tasks].sort((a: any, b: any) => (a.client_name || '').localeCompare(b.client_name || ''));
+    }
+    return tasks;
+  };
+
   const fetchHours = (v: View) => {
     const isExpert = userId && userRole === 'expert';
     return (isExpert ? orgApi.getComptableHours(userId, v, exercice) : orgApi.getMyHours(v, exercice)).then(h => {
@@ -125,6 +147,8 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
     if (selectedDay === date) { setSelectedDay(null); setDayDetail(null); return; }
     setSelectedDay(date);
     setDayLoading(true);
+    setDaySearch('');
+    setDaySort('default');
     try {
       const isExpert = userRole === 'expert';
       if (isExpert) {
@@ -442,12 +466,35 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
                   ⬇ Excel
                 </button>
               </div>
+              {/* Recherche et tri */}
+              {(dayDetail.task_entries || []).length > 0 && (
+                <div className="flex gap-2 flex-wrap">
+                  <input
+                    type="text"
+                    value={daySearch}
+                    onChange={(e) => setDaySearch(e.target.value)}
+                    placeholder="Rechercher client ou tâche..."
+                    data-testid="heures-day-search"
+                    className="flex-1 min-w-[150px] px-2 py-1 text-xs border border-gray-200 rounded focus:outline-none focus:border-indigo-300"
+                  />
+                  <select
+                    value={daySort}
+                    onChange={(e) => setDaySort(e.target.value as any)}
+                    data-testid="heures-day-sort"
+                    className="px-2 py-1 text-xs border border-gray-200 rounded focus:outline-none focus:border-indigo-300"
+                  >
+                    <option value="default">Tri par défaut</option>
+                    <option value="duration">Par durée ↓</option>
+                    <option value="client">Par client A-Z</option>
+                  </select>
+                </div>
+              )}
               <div>
-                {(dayDetail.task_entries || []).length === 0 ? (
-                  <div className="text-xs text-gray-400">Aucune entrée tâche.</div>
+                {getFilteredTasks().length === 0 ? (
+                  <div className="text-xs text-gray-400">{daySearch ? 'Aucune tâche trouvée.' : 'Aucune entrée tâche.'}</div>
                 ) : (
                   <div className="space-y-1">
-                    {(dayDetail.task_entries || []).map((e: any) => (
+                    {getFilteredTasks().map((e: any) => (
                       <div key={e.id} className="text-xs bg-gray-50 rounded px-2 py-1 flex flex-wrap gap-x-2 gap-y-0.5">
                         <span className="font-medium text-gray-700">{e.task_label || 'Tâche'}</span>
                         <span className="text-gray-500">{e.client_name || ''}{e.exercice ? ` (${e.exercice})` : ''}</span>
