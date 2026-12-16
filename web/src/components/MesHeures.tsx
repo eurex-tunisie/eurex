@@ -58,9 +58,36 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
         const d = await orgApi.getComptableHoursDay(userId, date);
         setDayDetail(d);
       } else {
-        // Pour les non-experts (comptable/manager), le détail par jour
-        // n'est pas exposé via une API dédiée : on indique l'erreur user-friendly
-        setDayDetail({ error: 'Accès au détail jour réservé aux experts.' });
+        // Pour les comptables/manager : utiliser getMyTimesheet pour voir ses propres tâches
+        const ts = await orgApi.getMyTimesheet(date);
+        const dayData = ts.days.find(d => d.date === date);
+        if (dayData) {
+          setDayDetail({
+            user: { id: userId, full_name: '' },
+            date: date,
+            task_entries: dayData.tasks.map(t => ({
+              id: t.task_id,
+              task_label: t.task_label,
+              client_name: t.client_name,
+              exercice: null,
+              duration_seconds: t.seconds,
+              note: null
+            })),
+            internal_entries: dayData.internal.map(i => ({
+              id: i.category,
+              category: i.category,
+              duration_seconds: i.seconds,
+              note: null
+            }))
+          });
+        } else {
+          setDayDetail({
+            user: { id: userId, full_name: '' },
+            date: date,
+            task_entries: [],
+            internal_entries: []
+          });
+        }
       }
     } catch (e: any) {
       console.error('Erreur chargement détail journée :', e);
