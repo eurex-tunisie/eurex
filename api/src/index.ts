@@ -5931,7 +5931,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         }
         const NORM_DEFAULT = 30600;
         const { results: normRows } = await env.DB.prepare(
-          "SELECT id, full_name, hours_norm_seconds FROM org_users WHERE organization_id = ? AND is_active = 1 AND role IN ('comptable','expert') ORDER BY full_name"
+          "SELECT id, full_name, hours_norm_seconds FROM org_users WHERE organization_id = ? AND is_active = 1 AND role IN ('comptable','expert','manager') ORDER BY full_name"
         ).bind(user.organization_id).all();
         // Temps interne du mois (reunions, informatique...) : il fait partie de la
         // journee, donc il entre dans le total compare a la norme.
@@ -5992,7 +5992,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
       if (path === '/api/org/comptables' && method === 'GET') {
         const user = await verifyOrgToken(request);
         if (!user || !isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert' }, 403);
-        const { results } = await env.DB.prepare("SELECT id, full_name, email, is_active, created_at, last_seen_at, role, role_label, CASE WHEN ? THEN hourly_cost_cents ELSE NULL END AS hourly_cost_cents FROM org_users WHERE organization_id = ? AND role IN ('comptable','expert') ORDER BY full_name").bind(isSupervisor(user.role) ? 1 : 0, user.organization_id).all();
+        const { results } = await env.DB.prepare("SELECT id, full_name, email, is_active, created_at, last_seen_at, role, role_label, CASE WHEN ? THEN hourly_cost_cents ELSE NULL END AS hourly_cost_cents FROM org_users WHERE organization_id = ? AND role IN ('comptable','expert','manager') ORDER BY full_name").bind(isSupervisor(user.role) ? 1 : 0, user.organization_id).all();
         // Presence : derniere activite (< 3 min = connecte) + heures pointees du jour (journée locale TN = UTC+1)
         const { results: dayRows } = await env.DB.prepare("SELECT user_id, COALESCE(SUM(duration_seconds),0) AS secs FROM org_time_entries WHERE stopped_at IS NOT NULL AND started_at >= datetime('now','start of day','-60 minutes') GROUP BY user_id").all();
         const dayByUser = new Map((dayRows as any[]).map(r => [r.user_id, r.secs]));
@@ -6113,7 +6113,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const user = await verifyOrgToken(request);
         if (!user || !isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert' }, 403);
         const { is_active, full_name, email, password, role, hourly_cost_cents } = await request.json() as any;
-        const target = await env.DB.prepare("SELECT id, role, role_label, is_active, hourly_cost_cents FROM org_users WHERE id = ? AND organization_id = ? AND role IN ('comptable','expert')").bind(orgCompToggleMatch[1], user.organization_id).first() as any;
+        const target = await env.DB.prepare("SELECT id, role, role_label, is_active, hourly_cost_cents FROM org_users WHERE id = ? AND organization_id = ? AND role IN ('comptable','expert','manager')").bind(orgCompToggleMatch[1], user.organization_id).first() as any;
         if (!target) return json({ error: 'Comptable non trouvé' }, 404);
         if (target.id === user.id) return json({ error: 'Impossible de modifier son propre compte' }, 400);
         if (hourly_cost_cents !== undefined && hourly_cost_cents !== null && (!Number.isInteger(hourly_cost_cents) || hourly_cost_cents < 0 || hourly_cost_cents > 100000000)) return json({ error: 'Coût horaire invalide (centimes)' }, 400);
