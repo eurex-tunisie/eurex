@@ -110,8 +110,11 @@ export function extractLiterals(src: string): Lit[] {
             else if (d === '}') depth--;
             k++;
           }
-          // valeur simulee : entier plausible (interval '+7 days', colonnes...)
-          raw += '7';
+          // valeur simulee : entier plausible (interval '+7 days', colonnes...).
+          // '${expr}' qui EST tout le literal quote : on simule un interval
+          // complet ('7 days'), sinon le traducteur SQLite->PG rejetterait '7'
+          // comme modificateur de datetime() — cf. datetime('now', '${windowDays}').
+          raw += raw.endsWith("'") && src[k] === "'" ? '7 days' : '7';
           j = k;
           continue;
         }
