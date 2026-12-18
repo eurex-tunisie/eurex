@@ -376,7 +376,9 @@ export default function OrgDossierPage() {
   };
 
   // Module Cabinet e7tifel : vidéo (fini dans les temps) / motif (après la norme)
+  // e7tifelLate : variante vidéo jouée APRÈS enregistrement du motif du retard.
   const [showE7tifel, setShowE7tifel] = useState(false);
+  const [e7tifelLate, setE7tifelLate] = useState(false);
   const [lateTaskTarget, setLateTaskTarget] = useState<OrgTask | null>(null);
   const [lateTaskReason, setLateTaskReason] = useState('');
   const [lateTaskBusy, setLateTaskBusy] = useState(false);
@@ -471,7 +473,7 @@ export default function OrgDossierPage() {
       }
       try {
         await orgApi.updateTask(dossier.id, taskId, newStatus, reason);
-        if (decision === 'video') { setShowE7tifel(true); playSuccess(); }
+        if (decision === 'video') { setE7tifelLate(false); setShowE7tifel(true); playSuccess(); }
         load();
       } catch (err: any) {
         playError();
@@ -514,6 +516,10 @@ export default function OrgDossierPage() {
       await orgApi.updateTask(dossier.id, lateTaskTarget.id, 'fait', undefined, reason);
       setLateTaskTarget(null);
       setLateTaskReason('');
+      // Motif enregistré : la vidéo DÉDIÉE « après la norme » se joue
+      setE7tifelLate(true);
+      setShowE7tifel(true);
+      playSuccess();
       load();
     } catch (err: any) {
       alert(err.message);
@@ -2639,8 +2645,8 @@ export default function OrgDossierPage() {
         </div>
       )}
 
-      {/* e7tifel : vidéo de célébration — tâche terminée dans les temps */}
-      {showE7tifel && <E7tifel onClose={() => setShowE7tifel(false)} />}
+      {/* e7tifel : vidéo de célébration — tâche terminée dans les temps (ou vidéo du retard après motif) */}
+      {showE7tifel && <E7tifel late={e7tifelLate} onClose={() => setShowE7tifel(false)} />}
 
       {/* Motif du retard : tâche terminée APRÈS la norme (obligatoire) */}
       {lateTaskTarget && (
