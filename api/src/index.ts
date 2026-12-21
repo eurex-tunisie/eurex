@@ -6958,16 +6958,26 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
       ctx.waitUntil(resyncAndFlipBack(env));
       return;
     }
-    // Backend Supabase : le cron du 1er janvier (ouverture d'exercice) s'appuie
-    // sur les tables D1 et n'a donc pas de sens — la base geree ne les expose
-    // pas de la meme facon. Sa migration est notee dans api/supabase/README.md.
-    const backend = await backendMode(env);
-    if (backend === 'supabase') {
-      console.log('cron', event.cron, 'ignore (backend supabase)');
-      return;
-    }
+    // Cron 1er janvier : passage automatique au nouvel exercice. Le handler
+    // scheduled recoit env.DB = binding D1 brut : on applique le meme choix de
+    // moteur que fetch (applyBackend) pour ecrire sur la base active — le
+    // traducteur SQL porte les requetes PG quand le backend est supabase.
+    // L'ancien `if (backend === 'supabase') return` ignorait ce cron en mode
+    // supabase et laissait tout le travail au rattrapage paresseux
+    // (ensureCurrentExercice) : la premiere personne qui ouvrait l'app le
+    // 1er janvier payait la latence du passage. Le rattrapage reste en place
+    // (idempotent) si le cron echoue. Les deux crons precedents (keep-alive,
+    // resync) sortent deja ci-dessus.
     if (event.cron === '15 0 1 1 *') {
-      ctx.waitUntil(rolloverAllOrganizations(env));
+      ctx.waitUntil((async () => {
+        const state = await backendState(env);
+        const active = applyBackend(env, state.mode, state.dual);
+        try {
+          await rolloverAllOrganizations(active);
+        } finally {
+          releaseSupabaseConn(active);
+        }
+      })());
     }
   },
 };
