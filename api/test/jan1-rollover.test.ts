@@ -75,3 +75,10 @@ test('le passage couvre bien cloture n-1 + ouverture + garde annuelle', () => {
   // parcours toutes les organisations
   assert.match(SRC, /SELECT id FROM organizations/, 'boucle sur toutes les orgs');
 });
+
+test('wrangler.jsonc declare bien le cron du 1er janvier', () => {
+  const cfg = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  assert.ok(cfg.includes('"15 0 1 1 *"'), 'cron 1er janvier 00:15 UTC presente');
+  assert.ok(cfg.includes('"5 0 * * *"'), 'cron resync quotidien present');
+  assert.ok(cfg.includes('"11 0,6,12,17 * * *"'), 'cron keep-alive present');
+});
