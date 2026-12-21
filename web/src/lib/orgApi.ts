@@ -683,6 +683,10 @@ export const orgApi = {
     req<{ entries: any[]; tasks: any[] }>(`/org/dossiers/${dossierId}/timers`),
   getMyTimers: () =>
     req<{ timers: { task_id: string; started_at: string; task_label: string; dossier_id: string; client_name: string; exercice: number }[] }>('/org/me/timers'),
+  // Controle d'inactivite : secondes sans sourie/clavier pendant un chrono
+  // (decrementent la productivite de Mes heures)
+  reportIdle: (seconds: number) =>
+    req<{ ok: boolean; idle_seconds?: number; ignored?: string }>('/org/timer/idle', { method: 'POST', body: JSON.stringify({ seconds }) }),
 
   // Timeline
   getTimeline: (dossierId: string) => req<TimelineEvent[]>(`/org/dossiers/${dossierId}/timeline`),

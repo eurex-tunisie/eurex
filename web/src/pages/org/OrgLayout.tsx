@@ -14,6 +14,7 @@ import OrgComptableDetail from './OrgComptableDetail';
 import OrgSearch from '../../components/OrgSearch';
 import OrgNotifications from '../../components/OrgNotifications';
 import GlobalTimerReminder from '../../components/GlobalTimerReminder';
+import IdleTracker from '../../components/IdleTracker';
 import OrgPlanning from './OrgPlanning';
 import OrgReport from './OrgReport';
 import OrgMesTaches from './OrgMesTaches';
@@ -115,6 +116,7 @@ function OrgInner() {
           </button>
           <OrgNotifications />
           <GlobalTimerReminder />
+          <IdleTracker />
         </div>
         <Routes>
           <Route path="/" element={isExpert ? <OrgDashboardExpert /> : <OrgDashboardComptable />} />

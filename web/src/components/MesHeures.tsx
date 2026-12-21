@@ -623,7 +623,11 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
           if (data.length === 0) return null;
           const worked = data.reduce((s: number, d: any) => s + (d?.worked_seconds || 0), 0);
           const norm = data.reduce((s: number, d: any) => s + (d?.norm_seconds || 0), 0);
-          const productivity = norm > 0 ? Math.round((worked / norm) * 100) : 0;
+          // Inactivité (sans souris/clavier) signalée pendant les chronos : elle
+          // sort du temps productif — c'est elle qui fait baisser la productivité.
+          const idle = data.reduce((s: number, d: any) => s + (d?.idle_seconds || 0), 0);
+          const productive = Math.max(0, worked - idle);
+          const productivity = norm > 0 ? Math.round((productive / norm) * 100) : 0;
           const nonRestDays = data.filter((d: any) => d && !d.rest && (d.norm_seconds || 0) > 0);
           const overtimeDays = nonRestDays.filter((d: any) => (d.overtime_seconds || 0) > 0);
           const missingDays = nonRestDays.filter((d: any) => (d.missing_seconds || 0) > 0);
@@ -648,7 +652,9 @@ export default function MesHeures({ userId, title, exercice, userRole }: { userI
               <div className={`text-lg font-bold ${productivity >= 100 ? 'text-green-600' : productivity >= 80 ? 'text-amber-600' : 'text-rose-500'}`}>
                 {productivity}%
               </div>
-              <div className="text-[10px] text-gray-400">{fmtHm(worked)} / {fmtHm(norm)}</div>
+              <div className="text-[10px] text-gray-400" data-testid="heures-productivity-detail" title={idle > 0 ? `Dont inactif (sans souris/clavier) : ${fmtHm(idle)}` : undefined}>
+                {fmtHm(productive)} / {fmtHm(norm)}{idle > 0 ? ` · ⚠ inactif ${fmtHm(idle)}` : ''}
+              </div>
             </div>
             <div className="bg-gray-50 rounded-lg px-3 py-2">
               <div className="text-[10px] text-gray-400 uppercase tracking-wide">Dépassements</div>

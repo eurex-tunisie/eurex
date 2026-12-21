@@ -478,6 +478,8 @@ CREATE TABLE IF NOT EXISTS org_time_entries (
   started_at TEXT NOT NULL,
   stopped_at TEXT,
   duration_seconds BIGINT DEFAULT 0,
+  -- 0054 — inactivite (sans souris/clavier) signalee pendant le chrono
+  idle_seconds BIGINT DEFAULT 0,
   notes TEXT,
   created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')),
   note TEXT,

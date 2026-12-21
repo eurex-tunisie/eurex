@@ -87,18 +87,23 @@ async function buildHoursPayload(env: Env, userId: string, view: string, exercic
   // faits pendant l'annee (meme sur un dossier d'un autre exercice), pour que le
   // travail 2026 sur un dossier 2025 apparaisse aussi dans la vue 2026.
   const windowDays = view === 'all' ? '-2000 days' : '-400 days';
+  // Chaque jour porte aussi idle_seconds (inactivite signalee pendant un chrono)
+  // : c est elle qui retire du temps productif pour la productivite.
   const { results: dayRows } = exYear
-    ? await env.DB.prepare(`SELECT d, COALESCE(SUM(secs),0) AS secs FROM (SELECT date(datetime(te.started_at, '+60 minutes')) AS d, te.duration_seconds AS secs FROM org_time_entries te JOIN org_dossiers dd ON te.dossier_id = dd.id WHERE te.user_id = ? AND te.stopped_at IS NOT NULL AND (dd.exercice = ? OR strftime('%Y', datetime(te.started_at, '+60 minutes')) = ?) UNION ALL SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND strftime('%Y', datetime(started_at, '+60 minutes')) = ?) GROUP BY d`).bind(userId, exYear, String(exYear), userId, String(exYear)).all()
-    : await env.DB.prepare(`SELECT d, COALESCE(SUM(secs),0) AS secs FROM (SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs FROM org_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND started_at >= datetime('now', '${windowDays}') UNION ALL SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND started_at >= datetime('now', '${windowDays}')) GROUP BY d`).bind(userId, userId).all();
+    ? await env.DB.prepare(`SELECT d, COALESCE(SUM(secs),0) AS secs, COALESCE(SUM(idle),0) AS idle FROM (SELECT date(datetime(te.started_at, '+60 minutes')) AS d, te.duration_seconds AS secs, te.idle_seconds AS idle FROM org_time_entries te JOIN org_dossiers dd ON te.dossier_id = dd.id WHERE te.user_id = ? AND te.stopped_at IS NOT NULL AND (dd.exercice = ? OR strftime('%Y', datetime(te.started_at, '+60 minutes')) = ?) UNION ALL SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs, 0 AS idle FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND strftime('%Y', datetime(started_at, '+60 minutes')) = ?) GROUP BY d`).bind(userId, exYear, String(exYear), userId, String(exYear)).all()
+    : await env.DB.prepare(`SELECT d, COALESCE(SUM(secs),0) AS secs, COALESCE(SUM(idle),0) AS idle FROM (SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs, COALESCE(idle_seconds,0) AS idle FROM org_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND started_at >= datetime('now', '${windowDays}') UNION ALL SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs, 0 AS idle FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND started_at >= datetime('now', '${windowDays}')) GROUP BY d`).bind(userId, userId).all();
   const byDay = new Map((dayRows as any[]).map(r => [String(r.d), Number(r.secs) || 0]));
-  // Chrono en cours : ajoute au jour TN courant
-  const runningDossier = await env.DB.prepare('SELECT started_at FROM org_time_entries WHERE user_id = ? AND stopped_at IS NULL').bind(userId).first() as any;
+  const byIdle = new Map((dayRows as any[]).map(r => [String(r.d), Number(r.idle) || 0]));
+  // Chrono en cours : ajoute au jour TN courant (inactivite comprise)
+  const runningDossier = await env.DB.prepare("SELECT started_at, COALESCE(idle_seconds,0) AS idle_seconds FROM org_time_entries WHERE user_id = ? AND stopped_at IS NULL").bind(userId).first() as any;
   const runningInternal = await env.DB.prepare('SELECT started_at FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NULL').bind(userId).first() as any;
   const running = runningDossier || runningInternal;
   const me = await env.DB.prepare('SELECT last_seen_at, hours_norm_seconds FROM org_users WHERE id = ?').bind(userId).first() as any;
   const userNorm = Number(me?.hours_norm_seconds) > 0 ? Number(me.hours_norm_seconds) : 30600;
   const parseUtc = (s: any) => s ? Math.floor(Date.parse(String(s).replace(' ', 'T') + 'Z') / 1000) : 0;
   const runningSec = running ? Math.max(0, Math.floor(nowMs / 1000) - parseUtc(running.started_at)) : 0;
+  // Inactivite deja signalee sur le chrono en cours (souris/clavier)
+  const runningIdle = Number(runningDossier?.idle_seconds) || 0;
   const pad2 = (n: number) => String(n).padStart(2, '0');
   const tn = new Date(nowMs + 3600000);
   const tY = exYear || tn.getUTCFullYear();
@@ -116,14 +121,15 @@ async function buildHoursPayload(env: Env, userId: string, view: string, exercic
     const rest = dow === 0 || dow === 6;
     const norm = rest ? 0 : userNorm;
     let worked = byDay.get(ds) || 0;
-    if (isToday && !isPastExercice) worked += runningSecCapped;
+    let idle = byIdle.get(ds) || 0;
+    if (isToday && !isPastExercice) { worked += runningSecCapped; idle += runningIdle; }
     // Exception ciblée: Malak, jeu. 03/12/2026 — comptabilisée à 8h30 max (heures sup sans tâche existante exclues).
     if (userId === '3ac6dfec-18fc-4fe8-b0d9-5435ea31ac63' && ds === '2026-12-03' && !rest && norm > 0 && worked > norm) {
       worked = norm;
     }
     const missing = norm > 0 ? Math.max(0, norm - worked) : 0;
     const overtime = Math.max(0, worked - norm);
-    return { date: ds, dow, worked_seconds: worked, norm_seconds: norm, missing_seconds: missing, overtime_seconds: overtime, rest, is_today: isToday && !isPastExercice };
+    return { date: ds, dow, worked_seconds: worked, norm_seconds: norm, missing_seconds: missing, overtime_seconds: overtime, idle_seconds: Math.min(idle, worked), rest, is_today: isToday && !isPastExercice };
   };
   let days: any[] = [];
   let months: any[] | null = null;
@@ -132,12 +138,12 @@ async function buildHoursPayload(env: Env, userId: string, view: string, exercic
     months = [];
     for (let m = 0; m <= tM; m++) {
       const lastD = m === tM ? tD : new Date(Date.UTC(tY, m + 1, 0)).getUTCDate();
-      let w = 0, n = 0, mi = 0, ot = 0;
+      let w = 0, n = 0, mi = 0, ot = 0, ia = 0;
       for (let d = 1; d <= lastD; d++) {
         const row = mkDay(`${tY}-${pad2(m + 1)}-${pad2(d)}`, tY, m, d, m === tM && d === tD);
-        w += row.worked_seconds; n += row.norm_seconds; mi += row.missing_seconds; ot += row.overtime_seconds;
+        w += row.worked_seconds; n += row.norm_seconds; mi += row.missing_seconds; ot += row.overtime_seconds; ia += row.idle_seconds;
       }
-      months.push({ month: m + 1, worked_seconds: w, norm_seconds: n, missing_seconds: mi, overtime_seconds: ot, is_current: !isPastExercice && m === tM });
+      months.push({ month: m + 1, worked_seconds: w, norm_seconds: n, missing_seconds: mi, overtime_seconds: ot, idle_seconds: ia, is_current: !isPastExercice && m === tM });
     }
   } else if (effView === 'month') {
     // Mois en cours : un rang par jour (1..aujourd'hui)
@@ -4730,6 +4736,27 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         // Audit log
         await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'timer_stopped', 'task', taskId, JSON.stringify({ dossier_id: dossierId, duration_seconds: elapsed, total_seconds: newTotal })).run();
         return json({ ok: true, duration_seconds: elapsed, total_seconds: newTotal });
+      }
+
+      // --- ORG: CONTROLE D'INACTIVITE (productivite) ---
+      // Pendant qu un chrono tourne, le front signale les secondes sans sourie
+      // ni clavier (seuil de grace respecte cote client). Elles sont stockees
+      // sur l entree et decrementent la productivite de « Mes heures ».
+      if (path === '/api/org/timer/idle' && method === 'POST') {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        const body = await request.json().catch(() => ({})) as any;
+        const secs = Math.floor(Number(body?.seconds));
+        if (!Number.isFinite(secs) || secs < 1 || secs > 7200) return json({ error: 'seconds invalide (1..7200)' }, 400);
+        const entry = await env.DB.prepare("SELECT id, started_at FROM org_time_entries WHERE user_id = ? AND stopped_at IS NULL ORDER BY started_at DESC LIMIT 1").bind(user.id).first() as any;
+        // Plus de chrono : rien a decompter (rapport ignore silencieusement)
+        if (!entry) return json({ ok: true, ignored: 'aucun chrono actif' });
+        // Plafond : l inactivite ne peut pas depasser le temps ecoule du chrono
+        const elapsed = Math.max(0, Math.floor((Date.now() - new Date(entry.started_at + 'Z').getTime()) / 1000));
+        const add = Math.min(secs, elapsed);
+        await env.DB.prepare('UPDATE org_time_entries SET idle_seconds = COALESCE(idle_seconds,0) + ? WHERE id = ?').bind(add, entry.id).run();
+        const after = await env.DB.prepare('SELECT COALESCE(idle_seconds,0) AS idle FROM org_time_entries WHERE id = ?').bind(entry.id).first() as any;
+        return json({ ok: true, idle_seconds: Number(after?.idle) || 0 });
       }
 
       // --- ORG: TEMPS INTERNE (reunion, informatique) ---
