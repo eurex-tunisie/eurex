@@ -3673,7 +3673,10 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         // ensuite le traitement par ligne n'emt que des ecritures.
         const { results: existingClients } = await env.DB.prepare('SELECT name FROM org_clients WHERE organization_id = ?').bind(user.organization_id).all();
         const existingNames = new Set((existingClients as any[]).map(r => String(r.name)));
-        const { results: compRows } = await env.DB.prepare("SELECT id FROM org_users WHERE organization_id = ? AND role = 'comptable' AND is_active = 1").bind(user.organization_id).all();
+        // Valides = comptable OU manager (rôle effectif role_label || role) :
+        // c est exactement ce que les dropdowns offrent (dashTeam), sinon
+        // l import rejette « Comptable introuvable » pour Abla (manager).
+        const { results: compRows } = await env.DB.prepare("SELECT id FROM org_users WHERE organization_id = ? AND (role = 'comptable' OR role_label = 'manager') AND is_active = 1").bind(user.organization_id).all();
         const validComps = new Set((compRows as any[]).map(r => String(r.id)));
         const { results: templates } = await env.DB.prepare('SELECT * FROM org_task_templates WHERE organization_id = ? ORDER BY order_index').bind(user.organization_id).all();
         const orgMonthNames = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
@@ -3907,10 +3910,13 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         if (!await orgCanAccessClient(user, orgClientDossiersMatch[1])) return json({ error: 'Accès refusé' }, 403);
         const { exercice, assigned_comptable_id } = await request.json() as any;
         if (!exercice) return json({ error: 'Exercice requis' }, 400);
-        // Comptable : choisi à la création (affecte le client) ou hérité du client
+        // Comptable : choisi à la création (affecte le client) ou hérité du client.
+        // Contrat dropdown <-> API : le dropdown (dashTeam) offre comptable +
+        // manager (rôle effectif role_label || role), la validation accepte donc
+        // exactement ce set — sinon « Comptable introuvable » pour Abla (manager).
         let compId: string | null = assigned_comptable_id || null;
         if (compId) {
-          const comp = await env.DB.prepare("SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND role = 'comptable' AND is_active = 1").bind(compId, user.organization_id).first();
+          const comp = await env.DB.prepare("SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND (role = 'comptable' OR role_label = 'manager') AND is_active = 1").bind(compId, user.organization_id).first();
           if (!comp) return json({ error: 'Comptable introuvable' }, 400);
           await env.DB.prepare('UPDATE org_clients SET assigned_comptable_id = ? WHERE id = ?').bind(compId, orgClientDossiersMatch[1]).run();
         } else {
@@ -4139,7 +4145,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const body = await request.json().catch(() => ({})) as any;
         const compId = body?.assigned_comptable_id || null;
         if (compId) {
-          const comp = await env.DB.prepare("SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND role = 'comptable' AND is_active = 1").bind(compId, user.organization_id).first();
+          const comp = await env.DB.prepare("SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND (role = 'comptable' OR role_label = 'manager') AND is_active = 1").bind(compId, user.organization_id).first();
           if (!comp) return json({ error: 'Comptable introuvable' }, 400);
         }
         await env.DB.prepare('UPDATE org_dossiers SET assigned_comptable_id = ? WHERE id = ?').bind(compId, orgDossierGetMatch[1]).run();
@@ -4997,7 +5003,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         if (assigned_comptable_id !== undefined) {
           if (!isSupervisor(user.role)) return json({ error: 'Seul un expert peut réassigner une tâche' }, 403);
           if (assigned_comptable_id !== null) {
-            const comp = await env.DB.prepare('SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND role = ?').bind(assigned_comptable_id, user.organization_id, 'comptable').first();
+            const comp = await env.DB.prepare("SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND (role = ? OR role_label = 'manager')").bind(assigned_comptable_id, user.organization_id, 'comptable').first();
             if (!comp) return json({ error: 'Comptable introuvable' }, 400);
             if (!await orgCompCanAccessDossier(assigned_comptable_id, orgTaskMatch[1])) return json({ error: 'Ce comptable n\'a pas accès au dossier (assignez-le au client ou ouvrez un renfort)' }, 400);
           }
@@ -5192,7 +5198,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         if (taskDue && (!/^\d{4}-\d{2}-\d{2}$/.test(taskDue) || isNaN(Date.parse(taskDue)))) return json({ error: 'Date butoir invalide (AAAA-MM-JJ)' }, 400);
         if (assigned_comptable_id) {
           if (!isSupervisor(user.role)) return json({ error: 'Seul un expert peut affecter une tâche' }, 403);
-          const comp = await env.DB.prepare('SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND role = ?').bind(assigned_comptable_id, user.organization_id, 'comptable').first();
+          const comp = await env.DB.prepare("SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND (role = ? OR role_label = 'manager')").bind(assigned_comptable_id, user.organization_id, 'comptable').first();
           if (!comp) return json({ error: 'Comptable introuvable' }, 400);
         }
         const dossier = await env.DB.prepare('SELECT * FROM org_dossiers WHERE id = ?').bind(dossierId).first() as any;
@@ -6563,7 +6569,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         }
         const tmplFreq = frequency === 'mensuelle' || frequency === 'trimestrielle' ? frequency : 'annuelle';
         if (assigned_comptable_id) {
-          const comp = await env.DB.prepare('SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND role = ?').bind(assigned_comptable_id, user.organization_id, 'comptable').first();
+          const comp = await env.DB.prepare("SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND (role = ? OR role_label = 'manager')").bind(assigned_comptable_id, user.organization_id, 'comptable').first();
           if (!comp) return json({ error: 'Comptable introuvable' }, 400);
         }
         const maxOrder = await env.DB.prepare('SELECT MAX(order_index) as mx FROM org_task_templates WHERE organization_id = ?').bind(user.organization_id).first() as any;
@@ -6596,7 +6602,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
           }
         }
         if (assigned_comptable_id !== undefined && assigned_comptable_id !== null) {
-          const comp = await env.DB.prepare('SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND role = ?').bind(assigned_comptable_id, user.organization_id, 'comptable').first();
+          const comp = await env.DB.prepare("SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND (role = ? OR role_label = 'manager')").bind(assigned_comptable_id, user.organization_id, 'comptable').first();
           if (!comp) return json({ error: 'Comptable introuvable' }, 400);
         }
         const updates: string[] = [];
