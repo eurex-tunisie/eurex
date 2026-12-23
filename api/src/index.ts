@@ -349,8 +349,13 @@ async function createDossierWithTasks(env: Env, opts: { orgId: string; clientId:
     }
   }
   await orgRecalcProgress(env.DB, dossierId);
+  // user_id NOT NULL sur org_audit_log (0007 en D1, schema.sql en PG — les deux
+  // bases de prod), sans FK : un acteur absent (cron du 1er janvier, rattrapage
+  // paresseux) doit quand meme ecrire une valeur. 'system' est exclu de
+  // l'historique par utilisateur (WHERE user_id = ?) et l'affichage s'appuie sur
+  // user_name ('Systeme'). closed_by, lui, garde NULL : il a une FK org_users.
   await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, \'dossier_created\', \'dossier\', ?, ?)')
-    .bind(genId(), orgId, actorId, actorName, dossierId, JSON.stringify({ exercice, client_id: clientId, assigned_comptable_id: compId, ...(ancient ? { ancien: true } : {}), ...(opts.details || {}) })).run();
+    .bind(genId(), orgId, actorId || 'system', actorName, dossierId, JSON.stringify({ exercice, client_id: clientId, assigned_comptable_id: compId, ...(ancient ? { ancien: true } : {}), ...(opts.details || {}) })).run();
   return dossierId;
 }
 
@@ -379,8 +384,9 @@ async function rolloverExercices(env: Env, opts: { orgId: string; source: string
     const open = await env.DB.prepare("SELECT id, exercice FROM org_dossiers WHERE client_id = ? AND status != 'cloture' ORDER BY exercice DESC LIMIT 1").bind(c.id).first() as any;
     if (open && open.exercice < y) {
       await env.DB.prepare("UPDATE org_dossiers SET status = 'cloture', closed_at = datetime('now'), closed_by = ? WHERE id = ?").bind(actorId, open.id).run();
+      // Meme garde-fou que dossier_created : user_id NOT NULL sur les deux bases.
       await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, \'dossier_closed\', \'dossier\', ?, ?)')
-        .bind(genId(), opts.orgId, actorId, actorName, open.id, JSON.stringify({ forced: true, auto: true, source: opts.source, exercice: open.exercice, justification: `Passage automatique à l'exercice ${y}` })).run();
+        .bind(genId(), opts.orgId, actorId || 'system', actorName, open.id, JSON.stringify({ forced: true, auto: true, source: opts.source, exercice: open.exercice, justification: `Passage automatique à l'exercice ${y}` })).run();
       closed.push({ id: open.id, exercice: open.exercice });
     }
     // 2. Comptable : affectation du client, sinon 1er comptable actif

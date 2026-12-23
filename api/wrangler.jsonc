@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "eurex-api",
-  "main": "src/index.ts",
+  "main": "src/worker.ts",
   "compatibility_date": "2026-08-30",
   "compatibility_flags": ["nodejs_compat"],
   "d1_databases": [
@@ -27,7 +27,12 @@
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
-      "id": "6dad0898ae134a2da1ae91acedbb82dc"
+      "id": "6dad0898ae134a2da1ae91acedbb82dc",
+      // Emulation locale : wrangler dev refuse de demarrer sans ce champ (ou
+      // l'env CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE).
+      // URL bidon — aucun connecteur ne l'utilise tant que le mode est "d1"
+      // (applyBackend retourne l'environnement tel quel sans double ecriture).
+      "localConnectionString": "postgres://postgres:postgres@127.0.0.1:5432/localdev"
     }
   ],
   "ai": {

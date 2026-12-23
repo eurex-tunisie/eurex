@@ -10,7 +10,7 @@
 // appliqués en direct et ne sont jamais rejoués.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 const mig = (f: string) => readFileSync(new URL(`../migrations/${f}`, import.meta.url), 'utf8');
 
@@ -39,4 +39,16 @@ test('0039 : seed conditionne a la tache mere, 9 statements, zero compound SELEC
   assert.ok(m39.includes('WHERE EXISTS (SELECT 1 FROM org_tasks'), 'garde : la tache mere existe');
   assert.ok(m39.includes('NOT EXISTS (SELECT 1 FROM org_expected_documents'), 'idempotent');
   assert.equal((m39.match(/INSERT INTO org_expected_documents/g) || []).length, 9, '9 INSERT separes (un par document)');
+});
+
+test('aucune migration ne porte de compound SELECT (limite ~5-7 termes)', () => {
+  // Le SQLite embarque en local refuse les compound SELECT au-dela de ~5-7
+  // termes (mesure le 2026-12-21 sur 0039 : 4 termes OK, 8 termes KO).
+  // 0039 (9 termes UNION ALL) a casse la chaine sur base neuve — repare en
+  // 9 statements separes. Aucune migration du dossier n'en porte plus.
+  const dir = new URL('../migrations/', import.meta.url);
+  const files = readdirSync(dir).filter(f => f.endsWith('.sql'));
+  const bad = files.filter(f => mig(f).includes('UNION ALL'));
+  assert.deepEqual(bad, [], `compound SELECT trouve(s): ${bad.join(', ')}`);
+  assert.ok(files.length >= 52, `chaine complete (lu: ${files.length})`);
 });

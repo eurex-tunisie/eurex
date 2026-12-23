@@ -110,4 +110,14 @@ test("scheduled : le cron du 1er janvier execute le passage d'exercice en mode s
   assert.equal(audits.length, 2, 'audit cloture + creation');
   const closedAudit = calls.find(c => c.sql.includes("'dossier_closed'"));
   assert.ok(String(closedAudit!.binds[closedAudit!.binds.length - 1]).includes('Passage automatique'), 'justification archivee');
+
+  // 7. user_id NOT NULL sur org_audit_log (0007 D1 + schema.sql PG) : le cron
+  //    n'a pas d'acteur — le sentinel 'system' doit etre lie (regressif du
+  //    NOT NULL constraint failed constate en local le 2026-12-23, qui aurait
+  //    fait echouer TOUTES les orgs en prod le 1er janvier — le catch par org
+  //    de rolloverAllOrganizations rendait l'echec silencieux).
+  const createdAudit = calls.find(c => c.sql.includes("'dossier_created'"));
+  assert.ok(createdAudit, 'audit dossier_created ecrit');
+  assert.ok(closedAudit!.binds[2], 'dossier_closed : user_id lie (jamais NULL)');
+  assert.ok(createdAudit!.binds[2], 'dossier_created : user_id lie (jamais NULL)');
 });
