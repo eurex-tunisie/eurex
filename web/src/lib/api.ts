@@ -23,6 +23,7 @@ export const api = {
   getPieces: (did: string) => req<any[]>(`/dossiers/${did}/pieces`),
   getEcritures: (did: string, journal?: string) => req<any[]>(`/dossiers/${did}/ecritures${journal ? '?journal=' + encodeURIComponent(journal) : ''}`),
   addEcriture: (did: string, d: any) => req<any>(`/dossiers/${did}/ecritures`, { method: 'POST', body: JSON.stringify(d) }),
+  importEcritures: (did: string, journal_code: string, rows: any[], mode: 'replace' | 'append' = 'replace') => req<any>(`/dossiers/${did}/ecritures/import`, { method: 'POST', body: JSON.stringify({ journal_code, rows, mode }) }),
   deleteEcriture: (eid: string) => req<any>(`/ecritures/${eid}`, { method: 'DELETE' }),
   deleteAllEcritures: (did: string, journal?: string) => req<any>(`/dossiers/${did}/ecritures${journal ? '?journal=' + encodeURIComponent(journal) : ''}`, { method: 'DELETE' }),
   exportCSV: (did: string, journal?: string) => req<string>(`/dossiers/${did}/export${journal ? '?journal=' + encodeURIComponent(journal) : ''}`),

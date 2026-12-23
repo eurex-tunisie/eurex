@@ -1559,6 +1559,63 @@ export function cassePieceForDay(date: string, dayFactures: any[], especes: numb
 export const casseLinesForFacture = (f: any, especes: number | null | undefined) =>
   cassePieceForDay(f.date_facture, [f], especes);
 
+// --- IMPORT BANQUE : validation/normalisation des lignes d'un XLSX de relevé
+// (journaux BQ BH / BQ BTE). Fonction pure -> testable (test/banque-import.test.ts).
+// Contrôles : date (jj/mm/aaaa ou aaaa-mm-jj), compte, libellé, sens D/C,
+// montant > 0, et surtout Débit total = Crédit total — on n'importe jamais un
+// relevé déséquilibré (garde-fou du rapprochement bancaire).
+export type PreparedBanqueRow = {
+  dateOp: string; compte: string; libelle: string; sens: 'D' | 'C';
+  montant: number; numeroDoc: string | null; tresorerie: string | null;
+};
+
+export function prepareBanqueRows(rows: any[]):
+  | { ok: true; prepared: PreparedBanqueRow[]; totalDebit: number; totalCredit: number }
+  | { ok: false; error: string } {
+  if (!Array.isArray(rows) || !rows.length) return { ok: false, error: 'Aucune ligne a importer' };
+  if (rows.length > 5000) return { ok: false, error: 'Trop de lignes (5000 max)' };
+
+  const normDate = (v: any): string | null => {
+    const s = String(v ?? '').trim();
+    let m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+    m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return s.slice(0, 10);
+    return null;
+  };
+  const num = (v: any): number =>
+    typeof v === 'number' ? v : parseFloat(String(v ?? '').trim().replace(/\s/g, '').replace(',', '.'));
+
+  const prepared: PreparedBanqueRow[] = [];
+  let totD = 0, totC = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i] || {};
+    const line = `ligne ${i + 1}`;
+    const dateOp = normDate(r.date_operation);
+    if (!dateOp) return { ok: false, error: `${line} : date invalide (${r.date_operation})` };
+    const compte = String(r.compte ?? '').trim();
+    if (!/^[0-9A-Za-z.-]{3,20}$/.test(compte)) return { ok: false, error: `${line} : compte invalide (${r.compte})` };
+    const libelle = String(r.libelle ?? '').trim();
+    if (!libelle) return { ok: false, error: `${line} : libelle vide` };
+    const sens: 'D' | 'C' | null = r.sens === 'D' || r.sens === 'C' ? r.sens : null;
+    if (!sens) return { ok: false, error: `${line} : sens D ou C attendu` };
+    const montant = Math.round(num(r.montant) * 1000) / 1000;
+    if (!isFinite(montant) || montant <= 0) return { ok: false, error: `${line} : montant invalide (${r.montant})` };
+    if (sens === 'D') totD += montant; else totC += montant;
+    prepared.push({
+      dateOp, compte, libelle, sens, montant,
+      numeroDoc: String(r.numero_doc ?? '').trim() || null,
+      tresorerie: String(r.tresorerie ?? '').trim() || null,
+    });
+  }
+  totD = Math.round(totD * 1000) / 1000;
+  totC = Math.round(totC * 1000) / 1000;
+  if (Math.abs(totD - totC) > 0.001) {
+    return { ok: false, error: `Debit/Credit non equilibres : D ${totD.toFixed(3)} vs C ${totC.toFixed(3)} (ecart ${(totD - totC).toFixed(3)})` };
+  }
+  return { ok: true, prepared, totalDebit: totD, totalCredit: totC };
+}
+
 // Regénère tout le journal CAI du dossier depuis ses factures (idempotent).
 // Une pièce PAR JOUR (et par journal), montant = espèces du rapport du jour.
 async function regenCasse(env: any, did: string, societeId: string) {
@@ -1905,11 +1962,38 @@ export default {
       if (ecrituresMatch && method === 'DELETE') {
         const journal = url.searchParams.get('journal');
         if (journal) {
-          await env.DB.prepare("DELETE FROM ecritures WHERE dossier_id = ? AND journal_code = ?").bind(ecrituresMatch[1], journal).run();
+          // "BQ BH" seul, ou liste "BQ BH,BQ BTE" (vue BANQUE) : une requête par
+          // journal pour rester compatible D1 et Supabase (IN dynamique evite).
+          for (const j of journal.split(',').map(s => s.trim()).filter(Boolean)) {
+            await env.DB.prepare('DELETE FROM ecritures WHERE dossier_id = ? AND journal_code = ?').bind(ecrituresMatch[1], j).run();
+          }
         } else {
           await env.DB.prepare('DELETE FROM ecritures WHERE dossier_id = ?').bind(ecrituresMatch[1]).run();
         }
         return json({ ok: true });
+      }
+
+      // --- IMPORT BANQUE : XLSX de releve -> ecritures (BQ BH / BQ BTE) ---
+      const importEcritMatch = path.match(/^\/api\/dossiers\/([^/]+)\/ecritures\/import$/);
+      if (importEcritMatch && method === 'POST') {
+        const did = importEcritMatch[1];
+        const b = await request.json() as any;
+        const journal = String(b?.journal_code || '').trim();
+        // Whitelist stricte : l'import ne touche QUE les journaux bancaires, jamais
+        // VT J.C / VT C / FISC / CASSE qui sont generees par l'application.
+        if (journal !== 'BQ BH' && journal !== 'BQ BTE') return json({ error: 'journal_code invalide : BQ BH ou BQ BTE attendu' }, 400);
+        const prep = prepareBanqueRows(Array.isArray(b?.rows) ? b.rows : []);
+        if (!prep.ok) return json({ error: prep.error }, 400);
+        const d = await env.DB.prepare('SELECT * FROM dossiers WHERE id = ?').bind(did).first() as any;
+        if (!d) return json({ error: 'Dossier non trouve' }, 404);
+        const mode = b.mode === 'append' ? 'append' : 'replace';
+        if (mode === 'replace') {
+          await env.DB.prepare('DELETE FROM ecritures WHERE dossier_id = ? AND journal_code = ?').bind(did, journal).run();
+        }
+        const stmts = prep.prepared.map(p => env.DB.prepare('INSERT INTO ecritures (id, dossier_id, societe_id, journal_code, date_operation, date_piece, numero_doc, libelle, compte, sens, montant, tresorerie) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .bind(genId(), did, d.societe_id, journal, p.dateOp, p.dateOp, p.numeroDoc, p.libelle, p.compte, p.sens, p.montant, p.tresorerie));
+        for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+        return json({ ok: true, imported: prep.prepared.length, journal_code: journal, mode, total_debit: prep.totalDebit, total_credit: prep.totalCredit });
       }
 
       const delEcritMatch = path.match(/^\/api\/ecritures\/([^/]+)$/);

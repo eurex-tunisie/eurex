@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { Upload, Plus, Trash2, Download, ArrowLeft, FileText, Zap, Loader2, AlertTriangle, FileSpreadsheet, Scissors } from 'lucide-react';
+import { Upload, Plus, Trash2, Download, ArrowLeft, FileText, Zap, Loader2, AlertTriangle, FileSpreadsheet, Scissors, Landmark } from 'lucide-react';
 import { api } from '../lib/api';
 import { extractTextFromPDF, extractTextItemsFromPDF } from '../lib/pdf';
 import { parseDMIItems, validateFISC } from '../lib/fisc';
@@ -180,7 +180,7 @@ export default function DossierPage() {
   const [pieces, setPieces] = useState<any[]>([]);
   const [ecritures, setEcritures] = useState<any[]>([]);
   const [factures, setFactures] = useState<any[]>([]);
-  const [journal, setJournal] = useState<'VT J.C' | 'VT C' | 'FISC' | 'CASSE' | null>(null);
+  const [journal, setJournal] = useState<'VT J.C' | 'VT C' | 'FISC' | 'CASSE' | 'BANQUE' | null>(null);
   const [tab, setTab] = useState<'factures' | 'rapport' | 'ecritures' | 'analyse' | 'verification'>('factures');
   const [rapport, setRapport] = useState<any[]>([]);
   const [analyse, setAnalyse] = useState<any[]>([]);
@@ -196,6 +196,9 @@ export default function DossierPage() {
   const [aiLoading, setAiLoading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const [splitOpen, setSplitOpen] = useState(false);
+  const banqueRef = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
+  const [importMsg, setImportMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [fDate, setFDate] = useState(new Date().toISOString().split('T')[0]);
   const [fNum, setFNum] = useState('');
@@ -218,7 +221,11 @@ export default function DossierPage() {
 
   useEffect(() => { reload(true); }, [id]);
 
-  const ecrituresFiltered = journal ? ecritures.filter(e => journal === 'CASSE' ? (e.journal_code === 'CAI' || e.journal_code === 'CAI 2') : e.journal_code === journal) : ecritures;
+  const ecrituresFiltered = journal
+    ? ecritures.filter(e => journal === 'CASSE' ? (e.journal_code === 'CAI' || e.journal_code === 'CAI 2')
+      : journal === 'BANQUE' ? (e.journal_code === 'BQ BH' || e.journal_code === 'BQ BTE')
+      : e.journal_code === journal)
+    : ecritures;
   // Un dossier peut contenir les 2 depots : chaque facture / ligne de rapport est
   // rattachee a son journal (VT C = depot 6, VT J.C = depot 7).
   const jrCourant: 'VT J.C' | 'VT C' = journal === 'VT C' ? 'VT C' : 'VT J.C';
@@ -414,7 +421,12 @@ export default function DossierPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a'); a.href = url; a.download = 'ecritures_' + (journal || 'ALL') + '_' + (dossier?.nom || id) + '.csv'; a.click();
     URL.revokeObjectURL(url);
-    await api.deleteAllEcritures(id); await api.deleteAllFactures(id); reload(true);
+    if (journal === 'BANQUE') {
+      await api.deleteAllEcritures(id, 'BQ BH,BQ BTE'); // reset du seul journal bancaire
+    } else {
+      await api.deleteAllEcritures(id); await api.deleteAllFactures(id);
+    }
+    reload(true);
   };
 
   const exportXLSX = async () => {
@@ -457,7 +469,95 @@ export default function DossierPage() {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Ecritures');
     XLSX.writeFile(wb, 'ecritures_' + (journal || 'ALL').replace(' ', '') + '_' + (dossier?.nom || id) + '.xlsx');
-    await api.deleteAllEcritures(id); await api.deleteAllFactures(id); reload(true);
+    if (journal === 'BANQUE') {
+      // Export BANQUE = reset du seul journal bancaire : ne jamais toucher aux
+      // factures / ecritures VT (le re-import remplace de toute facon).
+      await api.deleteAllEcritures(id, 'BQ BH,BQ BTE');
+    } else {
+      await api.deleteAllEcritures(id); await api.deleteAllFactures(id);
+    }
+    reload(true);
+  };
+
+  // --- Import Banque : XLSX de relevé bancaire (BQ BH / BQ BTE) -> ecritures ---
+  const importBanque = async (file: File) => {
+    if (!id) return;
+    setImporting(true);
+    setImportMsg(null);
+    try {
+      const XLSX = await loadXLSX();
+      const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, blankrows: false, defval: '' }) as any[][];
+      // Ligne d'en-tête : la première qui contient à la fois "Date" et "Débit".
+      const hi = aoa.findIndex(row => row.some(c => /^date/i.test(String(c))) && row.some(c => /d.?bit/i.test(String(c))));
+      if (hi < 0) throw new Error('En-tête non reconnu (colonnes Date / Débit introuvables)');
+      const head = aoa[hi].map(c => String(c).trim());
+      const col = (pred: (h: string) => boolean) => head.findIndex(pred);
+      const cDate = col(h => /^date/i.test(h));
+      const cJournal = col(h => /^journal/i.test(h));
+      const cPiece = col(h => /pi[èe]ce/i.test(h) && !/date/i.test(h));   // "Pièce" ou "N° pièce comptable"
+      const cCompte = col(h => /compte/i.test(h) && !/libell/i.test(h));   // "Compte" ou "N° compte"
+      let cLibEcr = col(h => /libell.?\s*[ée]criture/i.test(h));           // "Libellé écriture" (généré)
+      if (cLibEcr < 0) cLibEcr = col(h => /^libell/i.test(h) && !/compte|tr[ée]sorerie/i.test(h)); // "Libellé" (export app)
+      let cLibT = col(h => /tr[ée]sorerie/i.test(h));                      // "Libellé trésorerie" (export app)
+      if (cLibT < 0) cLibT = col(h => /libell.?\s*compte/i.test(h));       // "Libellé compte" (généré)
+      const cDebit = col(h => /d.?bit/i.test(h));
+      const cCredit = col(h => /cr.?dit/i.test(h));
+      if (cDate < 0 || cJournal < 0 || cCompte < 0 || cLibEcr < 0 || cDebit < 0 || cCredit < 0) {
+        throw new Error('Colonnes manquantes : Date, Journal, Compte, Libellé, Débit, Crédit attendues');
+      }
+      const parseNum = (v: any): number => {
+        if (typeof v === 'number') return v;
+        const n = parseFloat(String(v ?? '').replace(/\s/g, '').replace(',', '.'));
+        return isFinite(n) ? n : 0;
+      };
+      const parseDateCell = (v: any): string | null => {
+        if (v instanceof Date) return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+        if (typeof v === 'number' && v > 20000 && v < 80000) { // série Excel (1899-12-30)
+          const d = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 86400000);
+          return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+        }
+        const s = String(v ?? '').trim();
+        let m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+        if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+        m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (m) return s.slice(0, 10);
+        return null;
+      };
+      const rows: any[] = [];
+      const journals = new Set<string>();
+      for (let i = hi + 1; i < aoa.length; i++) {
+        const r = aoa[i] || [];
+        const dateOp = parseDateCell(r[cDate]);
+        if (!dateOp) continue; // ligne vide / pied de page
+        const d = parseNum(r[cDebit]);
+        const c = parseNum(r[cCredit]);
+        if (d <= 0 && c <= 0) continue;
+        if (d > 0 && c > 0) throw new Error(`ligne ${i - hi} : Débit et Crédit tous les deux renseignés`);
+        journals.add(String(r[cJournal] ?? '').trim().toUpperCase());
+        rows.push({
+          date_operation: dateOp,
+          numero_doc: cPiece >= 0 ? String(r[cPiece] ?? '').trim() : '',
+          libelle: String(r[cLibEcr] ?? '').trim(),
+          compte: String(r[cCompte] ?? '').trim(),
+          sens: d > 0 ? 'D' : 'C',
+          montant: d > 0 ? d : c,
+          tresorerie: cLibT >= 0 ? String(r[cLibT] ?? '').trim() : '',
+        });
+      }
+      if (!rows.length) throw new Error('Aucune ligne exploitable dans le fichier');
+      if (journals.size !== 1) throw new Error(`Journal inattendu : ${[...journals].filter(Boolean).join(' / ') || '(vide)'} — un seul journal par fichier attendu`);
+      const journalCode = [...journals][0];
+      if (journalCode !== 'BQ BH' && journalCode !== 'BQ BTE') throw new Error(`Journal non autorisé : ${journalCode} (BQ BH ou BQ BTE attendu)`);
+      const res = await api.importEcritures(id, journalCode, rows);
+      setImportMsg({ ok: true, text: `✅ ${res.imported} ligne(s) importée(s) en ${journalCode} — Débit ${Number(res.total_debit).toFixed(3)} = Crédit ${Number(res.total_credit).toFixed(3)}` });
+      await reload(true);
+    } catch (e: any) {
+      setImportMsg({ ok: false, text: '❌ ' + (e?.message || e) });
+    } finally {
+      setImporting(false);
+    }
   };
 
   if (loading) return <div className="flex justify-center py-12"><div className="animate-spin w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full" /></div>;
@@ -466,16 +566,17 @@ export default function DossierPage() {
   const ecrituresVTC = ecritures.filter(e => e.journal_code === 'VT C');
   const ecrituresFISC = ecritures.filter(e => e.journal_code === 'FISC');
   const ecrituresCAI = ecritures.filter(e => e.journal_code === 'CAI' || e.journal_code === 'CAI 2');
+  const ecrituresBanque = ecritures.filter(e => e.journal_code === 'BQ BH' || e.journal_code === 'BQ BTE');
 
   if (!journal) {
     return (
       <div className="space-y-6">
         <Link to="/" className="text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1"><ArrowLeft className="w-3 h-3" /> Retour</Link>
-        <div className="max-w-lg mx-auto mt-8 space-y-4">
+        <div className="max-w-3xl mx-auto mt-8 space-y-4">
           <div className="bg-white rounded-xl border p-6 text-center">
             <h1 className="text-xl font-bold mb-1">{dossier?.nom}</h1>
             <p className="text-sm text-gray-500 mb-6">Choisir le journal :</p>
-            <div className="grid grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
               <button onClick={() => { setJournal('VT J.C'); setTab('factures'); }} className="border-2 border-violet-200 rounded-xl p-6 hover:border-violet-500 hover:bg-violet-50 transition-all group">
                 <Zap className="w-10 h-10 mx-auto text-violet-500 mb-3 group-hover:scale-110 transition-transform" />
                 <h3 className="font-semibold text-violet-700">VT J.C</h3>
@@ -499,6 +600,12 @@ export default function DossierPage() {
                 <h3 className="font-semibold text-emerald-700">CASSE</h3>
                 <p className="text-xs text-gray-500 mt-1">Factures → 1 piece par jour (541100/541000 / 411004)</p>
                 <p className="text-xs text-gray-400 mt-2">{ecrituresCAI.length} ecriture(s)</p>
+              </button>
+              <button onClick={() => { setJournal('BANQUE'); setTab('ecritures'); }} className="border-2 border-blue-200 rounded-xl p-6 hover:border-blue-500 hover:bg-blue-50 transition-all group">
+                <Landmark className="w-10 h-10 mx-auto text-blue-500 mb-3 group-hover:scale-110 transition-transform" />
+                <h3 className="font-semibold text-blue-700">BANQUE</h3>
+                <p className="text-xs text-gray-500 mt-1">Import XLSX du relevé (BQ BH / BQ BTE)</p>
+                <p className="text-xs text-gray-400 mt-2">{ecrituresBanque.length} ecriture(s)</p>
               </button>
             </div>
           </div>
@@ -530,6 +637,7 @@ export default function DossierPage() {
   const isVTC = journal === 'VT C';
   const isFISC = journal === 'FISC';
   const isCASSE = journal === 'CASSE';
+  const isBANQUE = journal === 'BANQUE';
 
   return (
     <div className="space-y-6">
@@ -541,20 +649,20 @@ export default function DossierPage() {
         </div>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <span className={`px-3 py-1 rounded-lg text-sm font-bold ${isFISC ? 'bg-amber-100 text-amber-700' : isCASSE ? 'bg-emerald-100 text-emerald-700' : isVTJC ? 'bg-violet-100 text-violet-700' : 'bg-teal-100 text-teal-700'}`}>
-              {isFISC ? <FileText className="w-4 h-4 inline mr-1" /> : isCASSE ? <FileSpreadsheet className="w-4 h-4 inline mr-1" /> : isVTJC ? <Zap className="w-4 h-4 inline mr-1" /> : <FileText className="w-4 h-4 inline mr-1" />} {journal}
+            <span className={`px-3 py-1 rounded-lg text-sm font-bold ${isFISC ? 'bg-amber-100 text-amber-700' : isCASSE ? 'bg-emerald-100 text-emerald-700' : isBANQUE ? 'bg-blue-100 text-blue-700' : isVTJC ? 'bg-violet-100 text-violet-700' : 'bg-teal-100 text-teal-700'}`}>
+              {isFISC ? <FileText className="w-4 h-4 inline mr-1" /> : isCASSE ? <FileSpreadsheet className="w-4 h-4 inline mr-1" /> : isBANQUE ? <Landmark className="w-4 h-4 inline mr-1" /> : isVTJC ? <Zap className="w-4 h-4 inline mr-1" /> : <FileText className="w-4 h-4 inline mr-1" />} {journal}
             </span>
-            <span className="text-sm text-gray-500">{isFISC || isCASSE ? `${ecrituresFiltered.length} ecriture(s)` : `${ecrituresFiltered.length} ecriture(s) | ${facturesDuJournal.length} facture(s) | ${rapportDuJournal.length} jour(s) rapport`}</span>
+            <span className="text-sm text-gray-500">{isFISC || isCASSE || isBANQUE ? `${ecrituresFiltered.length} ecriture(s)` : `${ecrituresFiltered.length} ecriture(s) | ${facturesDuJournal.length} facture(s) | ${rapportDuJournal.length} jour(s) rapport`}</span>
           </div>
           <div className="flex gap-2">
             <button onClick={exportCSV} disabled={!ecrituresFiltered.length} className="btn btn-blue px-3 py-2 rounded-lg text-xs font-medium hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1"><Download className="w-3 h-3" /> CSV</button>
-            <button onClick={exportXLSX} disabled={!ecrituresFiltered.length} className={`${isFISC ? 'bg-amber-600 hover:bg-amber-700' : isVTJC ? 'bg-violet-600 hover:bg-violet-700' : 'bg-teal-600 hover:bg-teal-700'} text-white px-3 py-2 rounded-lg text-xs font-medium disabled:opacity-50 flex items-center gap-1`}><FileSpreadsheet className="w-3 h-3" /> XLSX</button>
+            <button onClick={exportXLSX} disabled={!ecrituresFiltered.length} className={`${isFISC ? 'bg-amber-600 hover:bg-amber-700' : isVTJC ? 'bg-violet-600 hover:bg-violet-700' : isBANQUE ? 'bg-blue-600 hover:bg-blue-700' : 'bg-teal-600 hover:bg-teal-700'} text-white px-3 py-2 rounded-lg text-xs font-medium disabled:opacity-50 flex items-center gap-1`}><FileSpreadsheet className="w-3 h-3" /> XLSX</button>
           </div>
         </div>
       </div>
 
       <div className="flex gap-2">
-        {(isFISC || isCASSE ? ['ecritures'] as const : (['factures', 'rapport', 'ecritures', 'analyse', 'verification'] as const)).map(t => (
+        {(isFISC || isCASSE || isBANQUE ? ['ecritures'] as const : (['factures', 'rapport', 'ecritures', 'analyse', 'verification'] as const)).map(t => (
           <button key={t} onClick={() => setTab(t)} className={`px-4 py-2 rounded-lg text-sm font-medium capitalize ${tab === t ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-600'}`}>
             {t === 'analyse' ? <><AlertTriangle className="w-3 h-3 inline mr-1" />Analyse</> : t === 'verification' ? <>Verification TVA</> : t} {t === 'factures' ? `(${facturesDuJournal.length})` : t === 'ecritures' ? `(${ecrituresFiltered.length})` : t === 'rapport' ? `(${rapportDuJournal.length})` : ''}
           </button>
@@ -807,17 +915,37 @@ export default function DossierPage() {
               </button>
             </div>
           )}
+          {isBANQUE && (
+            <div className="bg-white rounded-xl border p-5">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <div>
+                  <h2 className="font-semibold">Importer un relevé bancaire (XLSX)</h2>
+                  <p className="text-xs text-gray-500 mt-1">Fichier généré depuis le relevé PDF : Date / Pièce / Journal (BQ BH ou BQ BTE) / Compte / Libellé écriture / Débit / Crédit. Contrôles serveur : date, compte, montant &gt; 0 et Débit = Crédit. L'import remplace les écritures du journal concerné.</p>
+                </div>
+                <input ref={banqueRef} type="file" accept=".xlsx" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) importBanque(f); e.target.value = ''; }} />
+                <button onClick={() => banqueRef.current?.click()} disabled={importing} className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1.5 shrink-0">
+                  <Upload className="w-4 h-4" /> {importing ? 'Import...' : 'Choisir un XLSX'}
+                </button>
+              </div>
+              {importMsg && <p className={`text-xs mb-2 ${importMsg.ok ? 'text-emerald-600' : 'text-red-600'}`}>{importMsg.text}</p>}
+              <div className="flex gap-2 flex-wrap">
+                <span className="text-xs bg-blue-50 text-blue-700 px-2 py-1 rounded">BQ BH : {ecritures.filter(e => e.journal_code === 'BQ BH').length} ecriture(s)</span>
+                <span className="text-xs bg-blue-50 text-blue-700 px-2 py-1 rounded">BQ BTE : {ecritures.filter(e => e.journal_code === 'BQ BTE').length} ecriture(s)</span>
+              </div>
+            </div>
+          )}
           {ecrituresFiltered.length > 0 ? (
             <div className="bg-white rounded-xl border overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead><tr className="text-left text-xs font-semibold uppercase table-header">
-                    <th className="px-4 py-3">Date</th><th className="px-4 py-3">N Doc</th><th className="px-4 py-3">Libelle</th><th className="px-4 py-3">Compte</th><th className="px-4 py-3">Sens</th><th className="px-4 py-3 text-right">Montant</th><th className="px-4 py-3"></th>
+                    <th className="px-4 py-3">Date</th>{isBANQUE && <th className="px-4 py-3">Journal</th>}<th className="px-4 py-3">N Doc</th><th className="px-4 py-3">Libelle</th><th className="px-4 py-3">Compte</th><th className="px-4 py-3">Sens</th><th className="px-4 py-3 text-right">Montant</th><th className="px-4 py-3"></th>
                   </tr></thead>
                   <tbody className="divide-y divide-gray-100">
                     {ecrituresFiltered.map(e => (
                       <tr key={e.id} className="row-hover">
                         <td className="px-4 py-2">{e.date_operation}</td>
+                        {isBANQUE && <td className="px-4 py-2 font-mono text-xs text-blue-700">{e.journal_code}</td>}
                         <td className="px-4 py-2 font-mono text-xs">{e.numero_doc || '-'}</td>
                         <td className="px-4 py-2">{e.libelle}</td>
                         <td className="px-4 py-2 font-mono text-xs">{e.compte}</td>
@@ -832,12 +960,12 @@ export default function DossierPage() {
             </div>
           ) : (
             <div className="bg-white rounded-xl border p-8 text-center text-gray-400 text-sm">
-              Aucune ecriture {journal}. Ajoutez des factures, uploadez le rapport puis cliquez "Generer".
+              Aucune ecriture {journal}. {isBANQUE ? 'Importez le fichier XLSX du relevé (BQ BH / BQ BTE).' : 'Ajoutez des factures, uploadez le rapport puis cliquez "Generer".'}
             </div>
           )}
           {ecrituresFiltered.length > 0 && (
             <div className="flex gap-2 justify-end">
-              <button onClick={async () => { if (!id || !confirm('Supprimer ecritures ' + journal + '?')) return; await api.deleteAllEcritures(id); reload(true); }} className="bg-red-50 text-red-600 px-4 py-2 rounded-lg text-sm font-medium hover:bg-red-100 flex items-center gap-1">
+              <button onClick={async () => { if (!id || !confirm('Supprimer ecritures ' + journal + ' ?')) return; await api.deleteAllEcritures(id, isBANQUE ? 'BQ BH,BQ BTE' : undefined); reload(true); }} className="bg-red-50 text-red-600 px-4 py-2 rounded-lg text-sm font-medium hover:bg-red-100 flex items-center gap-1">
                 <Trash2 className="w-4 h-4" /> Supprimer {journal}
               </button>
             </div>
