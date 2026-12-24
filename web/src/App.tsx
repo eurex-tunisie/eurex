@@ -13,6 +13,7 @@ import AchatsDossierPage from './pages/achats/AchatsDossierPage';
 import OrgLayout from './pages/org/OrgLayout';
 import OrgPortailClient from './pages/org/OrgPortailClient';
 import QuotaIndicator from './components/QuotaIndicator';
+import MascotChat from './components/MascotChat';
 import ControleFiscalDrawer from './controle-fiscal/ControleFiscalDrawer';
 import { OrgAuthProvider, useOrgAuth } from './lib/orgAuth';
 import { getLang, setLang, onLangChange, initLang, t } from './lib/orgI18n';
@@ -158,6 +159,8 @@ export default function App() {
             onClose={() => setCfOpen(false)}
           />
         )}
+        {/* Mascotte Euri : toujours presente, sur toutes les pages */}
+        <MascotChat />
       </div>
     </OrgAuthProvider>
   );

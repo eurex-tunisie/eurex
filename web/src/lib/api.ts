@@ -114,4 +114,10 @@ export const api = {
     verify: (data: any, signal?: AbortSignal) => req<any>('/ef/verify', { method: 'POST', body: JSON.stringify(data), signal }),
     tabAmt: (data: any, signal?: AbortSignal) => req<any>('/ef/tab-amt', { method: 'POST', body: JSON.stringify(data), signal }),
   },
+  // Mascotte interactive : conversation avec l'assistant EUREX (Workers AI)
+  mascotChat: (message: string, history: { role: 'user' | 'assistant'; content: string }[] = []) =>
+    req<{ ok: boolean; reply: string }>('/mascot/chat', {
+      method: 'POST',
+      body: JSON.stringify({ message, history }),
+    }),
 };

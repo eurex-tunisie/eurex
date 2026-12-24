@@ -781,6 +781,15 @@ function cors(): Response {
   });
 }
 
+// System prompt de la mascotte interactive (widget de chat de l'app web).
+// Reponses courtes : le panneau est petit et l'utilisateur attend une
+// reponse immediate, pas un essai.
+const MASCOT_SYSTEM = `Tu es Euri, la mascotte interactive d'EUREX, un logiciel tunisien de generation d'ecritures comptables (PCG, TVA, bilans, achats, paie).
+Personnalite : amical, bref, serviable — tu parles comme un collega de cabinet, pas comme un manuel.
+Reponds en francais simple en 2 phrases maximum, sans markdown, sans listes, sans emoji.
+Aide l'utilisateur sur l'application EUREX (dossiers, journaux, ecritures, etats financiers, achats, BAUD, SCANFLASH) et sur les bases de la comptabilite tunisienne.
+Si la question sort de ce cadre, redis poliment que tu es Euri, la mascotte d'EUREX, et propose de l'aider avec l'application. Ne donne jamais de conseil fiscal ou juridique officiel : orientation uniquement.`;
+
 // --- BASCULE BACKEND : D1 / Supabase ----------------------------------------
 // Cle KV "__backend/mode" = 'supabase' : le Worker execute les requetes lui-meme
 // contre PostgreSQL (Supabase) via l'adaptateur PG (env.DB remplace). Absente ou
@@ -2316,6 +2325,37 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
           });
           const response = aiResponse?.response || aiResponse?.result?.response || JSON.stringify(aiResponse);
           return json({ ok: true, response });
+        } catch (e: any) {
+          return json({ error: 'AI error: ' + e.message }, 500);
+        }
+      }
+
+      // --- MASCOTTE CHAT : conversation avec la mascotte de l'app web ---
+      if (path === '/api/mascot/chat' && method === 'POST') {
+        const b = await request.json().catch(() => null) as any;
+        const message = typeof b?.message === 'string' ? b.message.trim() : '';
+        if (!message) return json({ error: 'message requis' }, 400);
+        if (message.length > 2000) return json({ error: 'message trop long (2000 caracteres max)' }, 400);
+        // Historique borne : 10 dernieres paroles, roles valides, sinon le
+        // contexte explose et le quota Workers AI part en fumee.
+        const history: { role: 'user' | 'assistant'; content: string }[] = Array.isArray(b?.history)
+          ? b.history
+              .slice(-10)
+              .filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.length < 4000)
+              .map((m: any) => ({ role: m.role, content: m.content }))
+          : [];
+        try {
+          const aiResponse = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
+            messages: [
+              { role: 'system', content: MASCOT_SYSTEM },
+              ...history,
+              { role: 'user', content: message },
+            ],
+            max_tokens: 300,
+            temperature: 0.6,
+          });
+          const reply = String(aiResponse?.response ?? aiResponse?.result?.response ?? '').trim();
+          return json({ ok: true, reply: reply || '...' });
         } catch (e: any) {
           return json({ error: 'AI error: ' + e.message }, 500);
         }

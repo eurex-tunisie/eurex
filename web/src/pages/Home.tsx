@@ -114,6 +114,14 @@ export default function Home() {
         </button>
       </div>
 
+      {/* Accueil : la mascotte interactive vit desormais en widget flottant (MascotChat) */}
+      <div className="card p-4">
+        <h2 className="text-xl font-bold tracking-tight">Bienvenue 👋</h2>
+        <p className="text-sm mt-1" style={{ color: 'var(--label-3)' }}>
+          Bon retour parmi vos dossiers. Un souci ? Clique sur Euri en bas à droite, elle répond.
+        </p>
+      </div>
+
       {dossiers.length === 0 && (
         <div className="card p-8 text-center text-sm" style={{ color: 'var(--label-3)' }}>
           Aucun dossier.
