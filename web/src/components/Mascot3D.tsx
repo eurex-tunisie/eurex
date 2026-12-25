@@ -8,7 +8,8 @@ import poster from '../assets/mascot/waving-poster.png';
  * Avatar 3D d'Euri.
  * - modele GLB : redressement auto (exports Tripo = Z-up), centrage, hauteur 1.8
  * - modele rigge (avec clips) : 'idle' en continu, 'wave' quand le chat est ouvert
- * - modele statique : animation procedurale (respiration + rebond excite au chat)
+ * - modele statique : animation procedurale riche (rebond, squash & stretch,
+ *   inclinaisons, respiration) sans rotation ; chat ouvert = excitement
  * - prefers-reduced-motion ou WebGL indisponible -> image fixe
  * - fond transparent (canvas alpha) : aucun fond blanc
  */
@@ -23,9 +24,8 @@ export type MascotClip = keyof typeof CLIPS;
 function EuriModel({ clip, reduced }: { clip: MascotClip; reduced: boolean }) {
   const { scene, animations } = useGLTF(MODEL_URL);
   const { actions } = useAnimations(animations);
-  const group = useRef<THREE.Group>(null);
-  const spin = useRef<THREE.Group>(null);
-  const baseY = useRef(0);
+  const group = useRef<THREE.Group>(null); // pose normalisee (ecrit une fois)
+  const anim = useRef<THREE.Group>(null); // animation (identite, ecrit chaque frame)
   const rigged = animations.length > 0;
 
   // Normalisation une fois : Z-up -> Y-up si besoin, centre, pieds a y=-0.9
@@ -45,7 +45,6 @@ function EuriModel({ clip, reduced }: { clip: MascotClip; reduced: boolean }) {
     const k = 1.8 / Math.max(s.y, 0.0001); // hauteur cible
     g.scale.setScalar(k);
     g.position.set(-c.x * k, -box2.min.y * k - 0.9, -c.z * k);
-    baseY.current = g.position.y;
   }, [scene]);
 
   // Modele rigge : une seule clip a la fois (effet limite au changement de clip)
@@ -59,23 +58,45 @@ function EuriModel({ clip, reduced }: { clip: MascotClip; reduced: boolean }) {
     if (reduced) action.time = clip === 'wave' ? 0.7 : 1.2;
   }, [clip, reduced, rigged, actions]);
 
-  // Modele statique : tourne en turntable (comme la showcase Tripo) + respiration ;
-  // chat ouvert = il s'anime plus vite
-  useFrame(({ clock }, delta) => {
-    const g = group.current;
-    if (!g || rigged || reduced) return;
+  // Modele statique : animation procedurale riche, SANS rotation —
+  // rebond, squash & stretch, roulis/tangage/lacet, respiration.
+  // Tout est ecrit sur `anim` (groupe d'identite) pour ne pas toucher a la
+  // normalisation de `group`. Chat ouvert = il s'agite bien plus.
+  useFrame(({ clock }) => {
+    const a = anim.current;
+    if (!a || rigged || reduced) return;
     const t = clock.elapsedTime;
     const excite = clip === 'wave';
-    const speed = excite ? 4.5 : 2;
-    const amp = excite ? 0.06 : 0.025;
-    if (spin.current) spin.current.rotation.y += delta * (excite ? 1.5 : 0.55); // turntable
-    g.position.y = baseY.current + Math.abs(Math.sin(t * speed)) * amp;
-    g.rotation.z = Math.sin(t * speed) * 0.03;
+
+    // cadence de rebond : |sin| = un pulse par demi-periode (0 au sol, 1 a l'apogee)
+    const speed = excite ? 6 : 2.2;
+    const hop = Math.abs(Math.sin(t * speed));
+
+    // squash fort au sol, etirement en vol + micro-respiration
+    const squash = Math.pow(1 - hop, 3);
+    const breathe = Math.sin(t * 1.7) * 0.015;
+    a.scale.set(
+      1 + squash * 0.1 - hop * 0.03,
+      1 - squash * 0.12 + hop * 0.06 + breathe,
+      1 + squash * 0.1 - hop * 0.03,
+    );
+
+    // position : hauteur du rebond + leger derive lateral
+    a.position.set(
+      Math.sin(t * speed * 0.5) * (excite ? 0.03 : 0.01),
+      hop * (excite ? 0.11 : 0.04) + Math.sin(t * 0.9) * 0.01,
+      0,
+    );
+
+    // inclinaisons : roulis, tangage avant/arriere, lacet (wiggle)
+    a.rotation.z = Math.sin(t * (excite ? 6 : 1.3)) * (excite ? 0.14 : 0.04);
+    a.rotation.x = Math.sin(t * 0.9) * (excite ? 0.07 : 0.03);
+    a.rotation.y = Math.sin(t * (excite ? 5 : 0.8)) * (excite ? 0.2 : 0.06);
   });
 
   return (
-    // groupe exterieur : tourne en turntable autour de l'axe vertical du monde
-    <group ref={spin}>
+    // groupe d'animation : rebond, squash, inclinaisons (identite, sans rotation)
+    <group ref={anim}>
       {/* groupe interieur : pose normalisee (redressement, echelle, centrage) */}
       <group ref={group}>
         <primitive object={scene} />
