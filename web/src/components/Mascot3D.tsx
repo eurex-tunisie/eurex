@@ -64,7 +64,7 @@ function EuriModel({ clip, reduced }: { clip: MascotClip; reduced: boolean }) {
   // normalisation de `group`. Chat ouvert = il s'agite bien plus.
   useFrame(({ clock }) => {
     const a = anim.current;
-    if (!a || rigged || reduced) return;
+    if (!a || reduced) return;
     const t = clock.elapsedTime;
     const excite = clip === 'wave';
 
