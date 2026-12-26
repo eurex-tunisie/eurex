@@ -140,6 +140,78 @@ test('FISCAL_NOTES : cadre commun present, JSON des endpoints conserve', () => {
   // VERIF_SYSTEM = expertise + JSON strict (contrat { ok, response })
   assert.match(VERIF_SYSTEM, /CADRE COMPTABLE ET FISCAL APPLICABLE/);
   assert.match(VERIF_SYSTEM, /UNIQUEMENT en JSON valide/);
+  // Garde-fous du test de performance 20/20 (26/12/2026)
+  assert.match(FISCAL_NOTES, /Marchandises = classe 3, jamais 22xx/);
+  assert.match(FISCAL_NOTES, /AVOIR fournisseur est l'inverse/);
+  assert.match(FISCAL_NOTES, /TVA = HT × taux/);
+  assert.match(FISCAL_NOTES, /jamais les taux 4%\/3% de la CSS/);
+});
+
+// ---------------------------------------------------------------------------
+// 5b. Pieges du test de performance niveau expert (20 questions, 26/12/2026)
+//     Chaque test correspond a une reponse fausse observee en live.
+// ---------------------------------------------------------------------------
+
+test('piege Q1/Q17 : marchandises en classe 3, balance = total D = total C', () => {
+  assert.match(EXPERTISE_SYSTEM, /marchandises et matieres premieres achetees pour revendre sont en classe 3[\s\S]*?JAMAIS en 22xx/,
+    'Q1 avait impute les marchandises en 22xx (mauvaise classe)');
+  assert.match(EXPERTISE_SYSTEM, /Une BALANCE est equilibree quand TOTAL debits = TOTAL credits/);
+  assert.match(EXPERTISE_SYSTEM, /Un compte dont le debit differe du credit est NORMAL dans une balance/,
+    'Q17 confondait solde de compte et desequilibre de balance');
+});
+
+test('piege Q3 : avoir fournisseur = entree inverse + controle TVA', () => {
+  assert.match(EXPERTISE_SYSTEM, /Un AVOIR fournisseur est l'INVERSE de la facture d'achat/);
+  assert.match(EXPERTISE_SYSTEM, /Ne presente JAMAIS un avoir comme une nouvelle facture d'achat/);
+  assert.match(EXPERTISE_SYSTEM, /Controle arithmetique obligatoire sur CHAQUE facture : TVA = HT × taux/);
+  // Q3 avait ecrit "7% de 40 000 = 10 000" (faux : 2 800)
+  assert.match(EXPERTISE_SYSTEM, /TVA annoncee differe de la TVA recalculee de plus de 0,01 DT/);
+});
+
+test('piege Q5 : IS plat 20/40%, jamais les taux CSS, contribution 4% reservee', () => {
+  assert.match(EXPERTISE_SYSTEM, /IS : taux PLAT \(jamais de tranches\) — taux normal 20% ; taux 40% pour banques/,
+    'Q5 avait applique les taux 4%/3% de la CSS comme taux d IS');
+  assert.match(EXPERTISE_SYSTEM, /les taux 4%\/3% de la CSS ne sont PAS des taux d'IS/);
+  assert.match(EXPERTISE_SYSTEM, /Contribution permanente 4% \(LF 2026\) : UNIQUEMENT pour les secteurs regules/);
+  assert.match(EXPERTISE_SYSTEM, /Demande le secteur d'activite AVANT de calculer un IS/,
+    'comportement : infos manquantes avant calcul');
+});
+
+test('piege Q6 : TVA voiture de tourisme + anti-fausse-reference', () => {
+  assert.match(EXPERTISE_SYSTEM, /TVA sur voiture de tourisme : en regle generale NON deductible/);
+  assert.match(EXPERTISE_SYSTEM, /ni la vente ni la location de vehicules/,
+    'exception concessionnaire/location presentee');
+  assert.match(EXPERTISE_SYSTEM, /ne cite JAMAIS un article de code invente/);
+  assert.match(EXPERTISE_SYSTEM, /est une FAUSSE reference : elle est interdite/,
+    'Q6 avait cite "article 12 et 15 du CDF" sans en etre sur');
+});
+
+test('piege Q13 : anomalie TVA detectee par recalcul', () => {
+  // F003 : TVA 900 sur 3000 HT = 30% au lieu de 19% (570) — piege rate en live
+  const tva = (ht: number, taux = 19) => ht * taux / 100;
+  assert.equal(tva(3000), 570, 'TVA 19% de 3000 = 570, F003 annonce 900');
+  assert.notEqual(tva(3000), 900);
+  assert.match(EXPERTISE_SYSTEM, /signale l'anomalie \(sous-facturation ou sur-facturation\) au lieu de la subir/);
+});
+
+test('piege Q2 : solde debiteur fournisseur — vraies causes', () => {
+  assert.match(EXPERTISE_SYSTEM, /trop-percu ou d'un avoir non utilise, d'un acompte verse/);
+  assert.match(EXPERTISE_SYSTEM, /une facture non payee donne un solde CREDITEUR/,
+    'Q2 avait liste "factures non payees" comme cause d un solde debiteur (sens inverse)');
+});
+
+test('piege Q19 : charge personnelle — reintegration IS et contre-passation positive', () => {
+  assert.match(EXPERTISE_SYSTEM, /NON deduite de l IS \(a reintegrer\)/);
+  assert.match(EXPERTISE_SYSTEM, /avantage, soumise a l'IRPP et aux cotisations sociales/);
+  assert.match(EXPERTISE_SYSTEM, /montants POSITIFS en debit et credit — jamais de montant negatif/,
+    'Q19 avait presente des ecritures avec des montants negatifs');
+});
+
+test('piege Q7 : RAS — taux cite uniquement si sur', () => {
+  assert.match(EXPERTISE_SYSTEM, /Retenue a la source : base = montant HT/);
+  assert.match(EXPERTISE_SYSTEM, /taux de RAS a verifier au texte applicable \(CDPF\)/);
+  assert.match(EXPERTISE_SYSTEM, /classe 1 contient SEULEMENT les capitaux/,
+    'Q14 avait presente la classe 1 comme un compte de tiers');
 });
 
 // ---------------------------------------------------------------------------
