@@ -14,6 +14,7 @@ Frais_professionnels = min(Salaire_imposable × 12 × 10%, 2000) / 12
 ### Sources légales
 - **Loi n°92-73** du 28/07/1992
 - **LF 2023, art. 22** (prolongation 2023-2025)
+- **LF 2026, loi n° 2025-17 du 12/12/2025** (prolongation des mesures exceptionnelles CSS pour 2026 — taux plat 0,5% du RNI pour les personnes physiques au barème IRPP, 0% si revenu net annuel ≤ 5 000 DT ; personnes morales selon taux d'IS 4/3/3/0% avec minimums 500/400/200/400 DT)
 - Taux : **0.5%** du revenu net imposable
 
 ### Validation
