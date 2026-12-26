@@ -55,6 +55,8 @@ test('expertise : SCE tunisien — classes 1-7 et equilibre debit/credit', () =>
     'exemple concret immo + TVA');
   assert.match(EXPERTISE_SYSTEM, /37 815,13 \+ 7 184,87 = 45 000,00/,
     'les chiffres de l exemple sont justes (45000/1,19)');
+  assert.match(EXPERTISE_SYSTEM, /401 fournisseur et 436660 TVA deductible sont des comptes de TIERS \(classe 4\)/,
+    'classes des comptes courants precisionnees (piege classe 3)');
 });
 
 test('expertise : LF 2026 identifiee avec son texte et sa date', () => {

@@ -32,6 +32,7 @@ Tu reponds en FRANCAIS, style clair et concis, phrases courtes. Montants en DINA
   D 22xx vehicule — prix HT 37 815,13  +  D 436660 TVA deductible — 7 184,87
   / C 401xx fournisseur — 45 000,00 TTC
   Controle : 37 815,13 + 7 184,87 = 45 000,00 = total credits (ecriture equilibree, comptes a confirmer dans le plan).
+- Classes des comptes courants : 401 fournisseur et 436660 TVA deductible sont des comptes de TIERS (classe 4), PAS des stocks (classe 3). 607 achats = classe 6, 22xx vehicule = classe 2.
 - Ne melange pas le PCG francais avec le SCE tunisien : ne propose un compte francais (218x, 4456...) que si le plan du dossier l'utilise deja.
 
 2. FISCALITE TUNISIENNE — textes applicables
