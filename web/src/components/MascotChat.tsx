@@ -318,7 +318,7 @@ export default function MascotChat() {
           transition: 'transform 0.15s ease-out',
         }}
       >
-        <Mascot3D clip={open ? 'wave' : 'idle'} reduced={reduced} />
+        <Mascot3D clip={busy ? 'thinking' : open ? 'wave' : 'idle'} reduced={reduced} />
         <span
           className="absolute bottom-1 right-1 w-3 h-3 rounded-full"
           style={{ background: 'var(--green)', boxShadow: '0 0 0 2px var(--bg)' }}

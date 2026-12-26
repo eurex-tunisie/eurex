@@ -2391,16 +2391,19 @@ REGLES :
               .map((m: any) => ({ role: m.role, content: m.content }))
           : [];
         try {
-          const aiResponse = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
+          // Chaine gratuite (src/ai.ts) : Cloudflare -> workers de secours ->
+          // Gemini -> OpenRouter. Sans elle, le quota Workers AI epuise tue
+          // Euri jusqu'au lendemain (10 000 neurons/jour partages).
+          const { response } = await runAI(env, {
             messages: [
               { role: 'system', content: MASCOT_SYSTEM },
               ...history,
               { role: 'user', content: message },
             ],
-            max_tokens: 300,
+            maxTokens: 300,
             temperature: 0.6,
           });
-          const reply = String(aiResponse?.response ?? aiResponse?.result?.response ?? '').trim();
+          const reply = response.trim();
           return json({ ok: true, reply: reply || '...' });
         } catch (e: any) {
           return json({ error: 'AI error: ' + e.message }, 500);

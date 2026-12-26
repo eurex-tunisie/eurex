@@ -14,9 +14,14 @@ import poster from '../assets/mascot/waving-poster.png';
  * - fond transparent (canvas alpha) : aucun fond blanc
  */
 const MODEL_URL = `${import.meta.env.BASE_URL}models/euri.glb`;
+// Noms des clips TELS QU'EXPORTES dans euri.glb (Idle | Wave | Point |
+// Thinking | Celebration). L'ancien nom 'CharacterArmature|Idle' venait du
+// prec-editeur : avec lui, aucune clip ne se trouve et le modele reste fige
+// (seule l'animation procedurale tournait).
 const CLIPS = {
-  idle: 'CharacterArmature|Idle',
-  wave: 'CharacterArmature|Wave',
+  idle: 'Idle',
+  wave: 'Wave',
+  thinking: 'Thinking',
 } as const;
 
 export type MascotClip = keyof typeof CLIPS;
