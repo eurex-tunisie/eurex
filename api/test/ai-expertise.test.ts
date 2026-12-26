@@ -48,6 +48,13 @@ test('expertise : SCE tunisien — classes 1-7 et equilibre debit/credit', () =>
   assert.match(EXPERTISE_SYSTEM, /immobilisations \(classe 2.*charges \(classe 6.*stocks \(classe 3/s,
     'distinction immo / charges / stocks');
   assert.match(EXPERTISE_SYSTEM, /Ne melange pas le PCG francais/, 'pas de plan francais impose');
+  // Cas reel few-shot (piege de l'audit : le modele creditait les stocks
+  // au lieu du fournisseur et oubliait la TVA deductible).
+  assert.match(EXPERTISE_SYSTEM, /JAMAIS sur les stocks \(3x\)/, 'achat = credit fournisseur/tresorerie');
+  assert.match(EXPERTISE_SYSTEM, /Exemple type a suivre \(achat vehicule 45 000 DT TTC, TVA 19% deductible\)/,
+    'exemple concret immo + TVA');
+  assert.match(EXPERTISE_SYSTEM, /37 815,13 \+ 7 184,87 = 45 000,00/,
+    'les chiffres de l exemple sont justes (45000/1,19)');
 });
 
 test('expertise : LF 2026 identifiee avec son texte et sa date', () => {
