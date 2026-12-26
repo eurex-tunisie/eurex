@@ -203,8 +203,21 @@ test('piege Q2 : solde debiteur fournisseur — vraies causes', () => {
 test('piege Q19 : charge personnelle — reintegration IS et contre-passation positive', () => {
   assert.match(EXPERTISE_SYSTEM, /NON deduite de l IS \(a reintegrer\)/);
   assert.match(EXPERTISE_SYSTEM, /avantage, soumise a l'IRPP et aux cotisations sociales/);
-  assert.match(EXPERTISE_SYSTEM, /montants POSITIFS en debit et credit — jamais de montant negatif/,
-    'Q19 avait presente des ecritures avec des montants negatifs');
+  assert.match(EXPERTISE_SYSTEM, /contre-passation sur le MEME compte 6x/,
+    'Q19 avait deplace la charge sur les capitaux (classe 1)');
+  assert.match(EXPERTISE_SYSTEM, /ne deplace JAMAIS la charge sur les capitaux \(classe 1\) et ne presente JAMAIS de montant negatif/);
+  assert.match(EXPERTISE_SYSTEM, /N'INVENTE JAMAIS une "limite", un plafond ou un seuil legal/,
+    'Q7 avait invente une "limite de 10 000 DT/an"');
+});
+
+test('piege Q1/Q2 : exemples few-shot achat marchandises et avoir', () => {
+  assert.match(EXPERTISE_SYSTEM, /Exemple achat marchandises a credit[\s\S]*?C 401xx fournisseur — 11 900,00/,
+    'credit du fournisseur = HT + TVA exactement (Q1 avait 12 000)');
+  assert.match(EXPERTISE_SYSTEM, /Exemple avoir fournisseur \(l'INVERSE exacte de l'achat ci-dessus\)/);
+  assert.match(EXPERTISE_SYSTEM, /Un avoir qui reprend les memes comptes et le meme sens que l'achat est FAUX/,
+    'Q2 avait repris le sens de l achat');
+  assert.match(EXPERTISE_SYSTEM, /n'ecris MEME PAS "article X"/,
+    'Q6 avait encore cite "article 13 du CDI"');
 });
 
 test('piege Q7 : RAS — taux cite uniquement si sur', () => {
