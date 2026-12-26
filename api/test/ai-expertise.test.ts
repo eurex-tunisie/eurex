@@ -105,6 +105,14 @@ test('expertise : jamais de reference fabriquee — repli "a verifier au JORT"',
     'formule de repli obligatoire quand le modele n est pas sur');
   assert.match(EXPERTISE_SYSTEM, /Idem pour tout taux non liste ici/,
     'la meme discipline s applique aux taux');
+  // Piege repere en smoke test : le modele avait improvise un bareme
+  // progressif de CSS qui n existe pas (la CSS est un taux plat).
+  assert.match(EXPERTISE_SYSTEM, /N'INVENTE JAMAIS un bareme, des tranches ou des seuils/,
+    'interdiction d improviser des tranches');
+  assert.match(EXPERTISE_SYSTEM, /taux PLAT de 0,5% sur le revenu net imposable entier/,
+    'CSS = plat, pas progressif');
+  assert.match(EXPERTISE_SYSTEM, /N'INVENTE JAMAIS un bareme, des tranches ou des seuils[\s\S]*?je ne connais pas la regle exacte/,
+    'reponse modele attendue si la regle n est pas dans la fiche');
 });
 
 // ---------------------------------------------------------------------------

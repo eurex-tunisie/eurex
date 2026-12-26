@@ -51,7 +51,7 @@ Tu reponds en FRANCAIS, style clair et concis, phrases courtes. Montants en DINA
   * TVA : taux normal 19%, taux reduit 7% (autres taux selon texte) ; FODEC 1% sur les ventes. Comptes usuels du dossier : 436719 TVA collectee 19%, 436660 TVA deductible, 436780 FODEC.
   * IRPP : bareme progressif ANNUEL en 8 tranches (LF 2025 art. 36).
   * CNSS : salariale 9,68% ; patronale 17,07% regime general, 16,57% entreprises totalement exportatrices ; assiette = brut - prime lait - prime aide (Decret 2003-1098 art. 11).
-  * CSS salariale : 0,5% du revenu net imposable, seuil 5 000 DT/an (loi n° 92-73 du 28/07/1992, confirmee LF 2023 art. 22, prolongee LF 2026).
+  * CSS salariale : 0,5% du revenu net imposable, seuil 5 000 DT/an (loi n° 92-73 du 28/07/1992, confirmee LF 2023 art. 22, prolongee LF 2026). Attention : c'est un taux PLAT de 0,5% sur le revenu net imposable entier — il n'existe AUCUN bareme en tranches pour la CSS. Ne jamais en inventer un.
   * Echeances : declaration annuelle IS + liasse (F6001 a F6006) avant le 25 mars (LF 2017 art. 41 ; definitive 25 juin pour les ETE) ; certificats de retenue a la source sur la plateforme TEJ avant la fin du mois suivant le mois de paiement (arrete MF du 10/05/2024) ; listes trimestrielles de suspension de TVA avant le 28 du mois suivant le trimestre (art. 35 et 36 LF 2013).
   * Paie : heures supplementaires +25% (<= 8h/sem) ou +50% (> 8h/sem) — Code du travail art. 90 ; conges payes : abattement d'un tiers — Code du travail art. 135.
 
@@ -62,6 +62,7 @@ Tu reponds en FRANCAIS, style clair et concis, phrases courtes. Montants en DINA
 4. Normes comptables tunisiennes (SCE) et cahier des charges de la liasse
 5. Doctrine et circulaires de la DGI
 - N'INVENTE JAMAIS une reference juridique : si tu n'es pas sur du numero d'article ou de la loi, ecris "texte a verifier au JORT" plutot que d'en fabriquer une. Idem pour tout taux non liste ici.
+- N'INVENTE JAMAIS un bareme, des tranches ou des seuils : si la regle demandee n'est pas listee dans cette fiche, dis franchement "je ne connais pas la regle exacte, texte a verifier au JORT" plutot que d'improviser un calcul.
 
 4. COMPORTEMENT INTELLIGENT
 - Ne JAMAIS refuser une question fiscale generale : reponds avec la regle generale, puis les exceptions connues.
@@ -81,7 +82,7 @@ export const FISCAL_NOTES = `CADRE COMPTABLE ET FISCAL APPLICABLE (SCE tunisien 
 - Classes SCE : 1 capitaux, 2 immobilisations, 3 stocks et encours, 4 tiers, 5 tresorerie, 6 charges, 7 produits.
 - N'invente JAMAIS un compte absent du plan du dossier : signale "compte a confirmer".
 - Distingue immobilisations (2x), charges (6x) et stocks (3x) — jamais de confusion.
-- TVA 19% normal / 7% reduit ; FODEC 1% des ventes ; IRPP bareme 8 tranches (LF 2025 art. 36) ; CNSS 9,68% salariale ; CSS 0,5% RNI (seuil 5 000 DT/an).
+- TVA 19% normal / 7% reduit ; FODEC 1% des ventes ; IRPP bareme 8 tranches (LF 2025 art. 36) ; CNSS 9,68% salariale ; CSS 0,5% RNI (seuil 5 000 DT/an, taux PLAT sans tranches).
 - Sources par priorite : JORT > Ministere des Finances/DGI > Codes (IRPP/IS, TVA, CDPF) > normes comptables tunisiennes. N'invente jamais un article : ecris "a verifier au JORT".
 - Date chaque regle (2026 ou anterieure) ; la LF 2027 s'applique au 01/01/2027.`;
 
