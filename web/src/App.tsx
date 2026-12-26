@@ -13,6 +13,7 @@ import AchatsDossierPage from './pages/achats/AchatsDossierPage';
 import OrgLayout from './pages/org/OrgLayout';
 import OrgPortailClient from './pages/org/OrgPortailClient';
 import QuotaIndicator from './components/QuotaIndicator';
+import AIChat from './components/AIChat';
 import { OrgAuthProvider, useOrgAuth } from './lib/orgAuth';
 import { getLang, setLang, onLangChange, initLang, t } from './lib/orgI18n';
 import { Building2, LayoutDashboard, Settings, LogOut, Globe } from 'lucide-react';
@@ -118,6 +119,8 @@ export default function App() {
     <OrgAuthProvider>
       <div className="min-h-screen bg-gray-50 flex flex-col">
         {!onPortail && <GlobalNav path={path} />}
+        {/* Assistant comptable flottant — absent du portail client public */}
+        {!onPortail && <AIChat />}
         {/* /cabinet : conteneur sans padding → le login pleine largeur, les pages cabinet gèrent leur propre max-w */}
         <main className={onCabinet || onPortail ? 'flex-1 flex flex-col' : 'max-w-7xl mx-auto px-4 py-6 w-full'}>
           <Routes>

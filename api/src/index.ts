@@ -4,6 +4,7 @@ import { DualDb, type DbLike, type MissedWrite } from './dual-write.ts';
 import { PgClient, type TransportFactory } from './pg/client.ts';
 import { cloudflareTransport } from './pg/transport.ts';
 import { dossierComp } from './org-scope.ts';
+import { runAI, type AIMessage } from './ai.ts';
 
 export interface Env {
   DB: D1Database;
@@ -28,6 +29,18 @@ export interface Env {
   // en cours (chacun se reconnecte une fois) et ferme l'usurpation decrite
   // au-dessus de orgSignKey().
   ORG_SIGN_KEY?: string;
+  // --- Replis IA gratuits (voir src/ai.ts) ---
+  // Cloudflare (binding AI) reste la 1re source. Quand son quota de
+  // 10 000 neurons/jour est epuise, la chaine bascule sur :
+  //   workers de secours -> Gemini -> OpenRouter.
+  // Tous les trois sont des free tiers ; Hugging Face est exclu car son
+  // Inference Providers est devenu pay-as-you-go (free = 0 credit).
+  // wrangler secret put GEMINI_API_KEY  (aistudio.google.com/apikey)
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;        // defaut: gemini-3.1-flash-lite
+  // wrangler secret put OPENROUTER_API_KEY  (openrouter.ai/settings/keys)
+  OPENROUTER_API_KEY?: string;
+  OPENROUTER_MODEL?: string;    // defaut: un modele suffixe :free
 }
 
 function genId(): string {
@@ -421,32 +434,8 @@ async function rolloverAllOrganizations(env: Env): Promise<void> {
   }
 }
 
-// Quota Workers AI épuisé (tous les modèles partagent les 10 000 neurons/jour du compte).
-function isQuotaExhausted(e: any): boolean {
-  const msg = String((e && (e.message || e)) || '').toLowerCase();
-  return /4006|3036|daily free allocation|out of.*allocation|neurons?/i.test(msg) || (e && (e.code === 4006 || e.code === 3036));
-}
-
-// Bascule vers un worker de secours (2e compte Cloudflare = 2e quota de 10 000 neurons/jour).
-// AI_FALLBACK_URLS = liste d'URLs séparées par des virgules (ex. fallback.ezzinesalim21.workers.dev/api/achats/ai).
-async function callFallbackWorkers(body: unknown, env: Env): Promise<string | null> {
-  const urls = (env.AI_FALLBACK_URLS || '').split(',').map(s => s.trim()).filter(Boolean);
-  for (const url of urls) {
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      if (res.ok) {
-        const data = await res.json() as any;
-        const r = data?.response || data?.result?.response || (data?.ok ? JSON.stringify(data) : '');
-        if (r) return r;
-      }
-    } catch { /* essaie l'URL suivante */ }
-  }
-  return null;
-}
+// Les replis IA (quota epuise) sont centralises dans src/ai.ts :
+// Cloudflare -> workers de secours -> Gemini -> OpenRouter.
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -1640,22 +1629,22 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
 
         let aiResponse: any;
         try {
-          aiResponse = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
+          aiResponse = await runAI(env, {
             messages: [
               { role: 'system', content: 'Reponds toujours en JSON valide.' },
               { role: 'user', content: prompt }
             ],
-            max_tokens: 2000,
+            maxTokens: 2000,
             temperature: 0.1,
           });
         } catch (aiErr: any) {
-          return json({ error: 'Workers AI error: ' + aiErr.message }, 500);
+          return json({ error: 'AI error: ' + aiErr.message }, 500);
         }
 
-        // Handle different response formats from Workers AI
+        // Handle different response formats (Workers AI / Gemini / OpenRouter)
         let report;
         try {
-          const raw = aiResponse?.response || aiResponse?.result?.response || aiResponse;
+          const raw = aiResponse?.response || aiResponse;
           if (typeof raw === 'object' && raw?.verdict) {
             report = raw;
           } else if (typeof raw === 'string') {
@@ -1672,18 +1661,75 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
       }
 
       // --- AI VERIFY TVA 19% ---
+      // Chaine multi-fournisseurs (src/ai.ts) : Cloudflare -> workers de
+      // secours -> Gemini -> OpenRouter. Reponse brute conservee : le
+      // front-end en parse les 3 lignes attendues.
       if (path === '/api/ai/verify' && method === 'POST') {
         const b = await request.json() as any;
         const { prompt } = b;
         if (!prompt) return json({ error: 'prompt requis' }, 400);
         try {
-          const aiResponse = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
-            messages: [{ role: 'user', content: prompt }],
-            max_tokens: 1500,
+          const { response, source } = await runAI(env, {
+            messages: [{ role: 'user', content: String(prompt) }],
+            maxTokens: 1500,
             temperature: 0.2,
           });
-          const response = aiResponse?.response || aiResponse?.result?.response || JSON.stringify(aiResponse);
-          return json({ ok: true, response });
+          return json({ ok: true, response, source });
+        } catch (e: any) {
+          return json({ error: 'AI error: ' + e.message }, 500);
+        }
+      }
+
+      // --- AI CHAT (assistant comptable) ---
+      // Repond a une conversation entiere (historique inclus). Le system
+      // prompt est cote serveur : le client n'envoie que ses messages,
+      // il ne peut donc pas le detourner pour extraire les regles.
+      if (path === '/api/ai/chat' && method === 'POST') {
+        const b = await request.json() as any;
+        const raw: any[] = Array.isArray(b.messages) ? b.messages : [];
+        const messages: AIMessage[] = raw
+          .filter(m => m && (m.role === 'user' || m.role === 'assistant') && (m.content || ''))
+          .slice(-20)                       // borne l'historique : memoire + quota
+          .map(m => ({ role: m.role, content: String(m.content) }));
+
+        const lastUser = [...messages].reverse().find(m => m.role === 'user');
+        if (!lastUser) return json({ error: 'messages requis' }, 400);
+
+        // Historique tronque au-dela de ~6 000 caracteres : un historique
+        // illimite finit par faire echouer le quota bien avant la memoire.
+        let kept: AIMessage[] = [];
+        let size = 0;
+        for (let i = messages.length - 1; i >= 0; i--) {
+          const len = JSON.stringify(messages[i]).length;
+          if (size + len > 6000 && kept.length > 0) break;
+          size += len;
+          kept.unshift(messages[i]);
+        }
+
+        const system: AIMessage = {
+          role: 'system',
+          content: `Tu es l'assistant comptable d'EUREX, un logiciel de comptabilite tunisienne (PCG).
+Tu reponds en FRANCAIS, style clair et concis, phrases courtes.
+Specialites : ecritures comptables, TVA 19%/7%, FODEC, timbre fiscal, bilans,
+balances, etats financiers, factures d'achat, charges et produits.
+
+REGLES :
+- Rappelle-toi que les montants sont en DINARS TUNISIENS (DT).
+- Si une question porte sur des donnees precises d'un dossier (ecritures,
+  factures, totaux), dis poliment que tu n'as pas acces aux donnees et
+  invite a consulter la page concernee : tu ne dois JAMAIS inventer de chiffres.
+- Si une demande sort de la comptabilite, reponds brievement puis ramene
+  au sujet.
+- Pas de markdown lourd : listes courtes et gras si besoin.`,
+        };
+
+        try {
+          const { response, source } = await runAI(env, {
+            messages: [system, ...kept],
+            maxTokens: 1200,
+            temperature: 0.3,
+          });
+          return json({ ok: true, response, source });
         } catch (e: any) {
           return json({ error: 'AI error: ' + e.message }, 500);
         }
@@ -1697,75 +1743,45 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
         return handleEFTabAmt(request, env);
       }
 
-      // --- ACHATS AI PROXY (free Workers AI binding) ---
+      // --- ACHATS AI PROXY (chaine gratuite, src/ai.ts) ---
+      // Contract front (achatsAI.ts) : { ok, response } — conserve tel quel,
+      // "source" ajoute pour diagnostiquer quelle etape a repondu.
       if (path === '/api/achats/ai' && method === 'POST') {
         const b = await request.json() as any;
-        const { model, prompt, systemPrompt, image, max_tokens } = b;
+        const { model, prompt, systemPrompt, image, images, max_tokens } = b;
         if (!prompt) return json({ error: 'prompt requis' }, 400);
-        const visionModels = [
-          '@cf/meta/llama-4-scout-17b-16e-instruct',
-          '@cf/meta/llama-3.2-11b-vision-instruct',
-        ];
-        const textModel = '@cf/meta/llama-3.1-8b-instruct-fast';
-        const runVision = async (img: string) => {
-          const dataUrl = img.startsWith('data:') ? img : `data:image/png;base64,${img}`;
-          let lastErr: any = null;
-          for (const m of visionModels) {
-            try {
-              // One-time license agreement for Meta models
-              try { await env.AI.run(m, { prompt: 'agree' }); } catch {}
-              return await env.AI.run(m, {
-                messages: [
-                  { role: 'system', content: systemPrompt || 'Reponds en JSON valide sans texte avant ou apres.' },
-                  { role: 'user', content: [
-                    { type: 'text', text: prompt },
-                    { type: 'image_url', image_url: { url: dataUrl } },
-                  ]},
-                ],
-                max_tokens: max_tokens || 2000,
-                temperature: 0.1,
-              });
-            } catch (e: any) { lastErr = e; }
-          }
-          throw lastErr;
+
+        const sys: AIMessage = {
+          role: 'system',
+          content: systemPrompt || 'Reponds en JSON valide sans texte avant ou apres.',
         };
+
+        let user: AIMessage;
+        if (model === 'vision') {
+          const img = image || (images && images[0]);
+          if (!img) return json({ error: 'image requis pour le mode vision' }, 400);
+          const dataUrl = String(img).startsWith('data:') ? String(img) : `data:image/png;base64,${img}`;
+          user = {
+            role: 'user',
+            content: [
+              { type: 'text', text: String(prompt) },
+              { type: 'image_url', image_url: { url: dataUrl } },
+            ],
+          };
+        } else {
+          user = { role: 'user', content: String(prompt) };
+        }
+
         try {
-          let aiResponse: any;
-          if (model === 'vision') {
-            const img = image || (b.images && b.images[0]);
-            if (!img) return json({ error: 'image requis pour le mode vision' }, 400);
-            try {
-              aiResponse = await runVision(img);
-            } catch (e: any) {
-              // Quota Cloudflare épuisé → bascule sur un worker de secours (2e compte, autre quota)
-              if (isQuotaExhausted(e)) {
-                const fb = await callFallbackWorkers({ model: 'vision', prompt, systemPrompt, image: img, max_tokens }, env);
-                if (fb) return json({ ok: true, response: fb, fallback: true });
-              }
-              throw e;
-            }
-          } else {
-            try {
-              aiResponse = await env.AI.run(textModel, {
-                messages: [
-                  { role: 'system', content: systemPrompt || 'Reponds en JSON valide sans texte avant ou apres.' },
-                  { role: 'user', content: prompt },
-                ],
-                max_tokens: max_tokens || 2000,
-                temperature: 0.1,
-              });
-            } catch (e: any) {
-              if (isQuotaExhausted(e)) {
-                const fb = await callFallbackWorkers({ model: 'text', prompt, systemPrompt, max_tokens }, env);
-                if (fb) return json({ ok: true, response: fb, fallback: true });
-              }
-              throw e;
-            }
-          }
-          const response = aiResponse?.response || aiResponse?.result?.response || JSON.stringify(aiResponse);
-          return json({ ok: true, response });
+          const { response, source } = await runAI(env, {
+            messages: [sys, user],
+            maxTokens: max_tokens || 2000,
+            temperature: 0.1,
+          });
+          // "fallback" historique : le front l'affiche comme badge.
+          return json({ ok: true, response, source, fallback: source !== 'cloudflare' });
         } catch (e: any) {
-          return json({ error: 'Workers AI error: ' + (e.message || e) }, 500);
+          return json({ error: 'AI error: ' + (e.message || e) }, 500);
         }
       }
 
@@ -2165,9 +2181,9 @@ Reponds en JSON:
   "anomalies": ["anomalies detectees"]
 }`;
 
-          const aiResponse = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
+          const aiResponse = await runAI(env, {
             messages: [{ role: 'user', content: prompt }],
-            max_tokens: 1024,
+            maxTokens: 1024,
           });
 
           const responseText = (aiResponse as any)?.response || '';
@@ -2705,15 +2721,15 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
 
         let aiReport: any;
         try {
-          const aiResponse = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
+          const aiResponse = await runAI(env, {
             messages: [
               { role: 'system', content: 'Reponds toujours en JSON valide.' },
               { role: 'user', content: prompt }
             ],
-            max_tokens: 2000,
+            maxTokens: 2000,
             temperature: 0.1,
           });
-          const raw = aiResponse?.response || aiResponse?.result?.response || aiResponse;
+          const raw = aiResponse?.response || aiResponse;
           if (typeof raw === 'string') {
             const jsonMatch = raw.match(/\{[\s\S]*\}/);
             aiReport = jsonMatch ? JSON.parse(jsonMatch[0]) : { verdict: errors > 0 ? 'ERREUR' : 'OK', summary: raw };
@@ -5551,15 +5567,15 @@ IMPORTANT: Ne verifie PAS les formules de calcul (MargeComm, MargeBrute, etc). V
 Reponds JSON: {"ok":bool,"errors":[],"summary":"2-3 lignes"} UNIQUEMENT JSON.`;
 
   try {
-    const aiResponse = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
+    const aiResponse = await runAI(env, {
       messages: [
         { role: 'system', content: 'Tu es un expert comptable tunisien PCG. Tu réponds UNIQUEMENT en JSON valide, jamais de texte ni de code.' },
         { role: 'user', content: prompt },
       ],
-      max_tokens: 1000,
+      maxTokens: 1000,
       temperature: 0.1,
     });
-    const rawResponse = aiResponse?.response || aiResponse?.result?.response || '';
+    const rawResponse = aiResponse?.response || '';
     let responseStr = typeof rawResponse === 'string' ? rawResponse : JSON.stringify(rawResponse);
     let parsed;
     try {
@@ -5648,15 +5664,15 @@ Pour les totaux: somme les lignes individuelles.
 Reponds UNIQUEMENT avec le JSON, rien d'autre.`;
 
   try {
-    const aiResponse = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
+    const aiResponse = await runAI(env, {
       messages: [
         { role: 'system', content: 'Tu es un expert comptable. Tu réponds UNIQUEMENT en JSON valide, jamais de texte ni de code.' },
         { role: 'user', content: prompt },
       ],
-      max_tokens: 2000,
+      maxTokens: 2000,
       temperature: 0.1,
     });
-    const rawResponse = aiResponse?.response || aiResponse?.result?.response || '';
+    const rawResponse = aiResponse?.response || '';
     let responseStr = typeof rawResponse === 'string' ? rawResponse : JSON.stringify(rawResponse);
     let parsed;
     try {
