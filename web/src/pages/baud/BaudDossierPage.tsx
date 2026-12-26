@@ -515,7 +515,7 @@ export default function BaudDossierPage() {
 
       {/* TAB: IMPORT */}
       {tab === 'navette' && (
-        <div className="bg-white border rounded-lg p-4 space-y-3">
+        <div className="card p-4 space-y-3">
           {dossier.fichier_navette_nom && <p className="text-sm text-green-600">Fichier: {dossier.fichier_navette_nom}</p>}
           <div className="flex gap-3 items-end">
             <div className="flex-1">
@@ -534,12 +534,12 @@ export default function BaudDossierPage() {
           {employees.length > 0 ? (
             <>
               <div className="flex gap-2">
-                <button onClick={calculateAll} className="px-4 py-2 bg-blue-600 text-white rounded text-sm hover:bg-blue-700 flex items-center gap-1"><Calculator size={14} />Calculer les salaires</button>
+                <button onClick={calculateAll} className="px-4 py-2 btn btn-blue rounded text-sm hover:bg-blue-700 flex items-center gap-1"><Calculator size={14} />Calculer les salaires</button>
                 <span className="text-xs text-gray-400 self-center">{employees.length} salaries</span>
               </div>
-              <div className="bg-white border rounded-lg overflow-x-auto">
+              <div className="card overflow-x-auto">
                 <table className="w-full text-sm">
-                  <thead><tr className="text-left text-xs text-gray-500 border-b bg-gray-50">
+                  <thead><tr className="text-left text-xs text-gray-500 border-b table-header">
                     <th className="p-2">Mat</th><th className="p-2">Nom</th><th className="p-2">Prenom</th>
                     <th className="p-2">CIN</th><th className="p-2">CNSS</th><th className="p-2">SF</th><th className="p-2">NE</th>
                     <th className="p-2">Embauche</th><th className="p-2">Fonction</th><th className="p-2">Contrat</th>
@@ -547,20 +547,20 @@ export default function BaudDossierPage() {
                   </tr></thead>
                   <tbody className="divide-y">
                     {employees.map((emp, idx) => (
-                      <tr key={emp.matricule || `emp-${idx}`} className="hover:bg-gray-50">
+                      <tr key={emp.matricule || `emp-${idx}`} className="row-hover">
                         {editingEmployeeIdx === idx ? (
                           <>
-                            <td className="p-1"><input value={editValues.matricule} onChange={e => setEditValues({...editValues, matricule: e.target.value})} className="w-20 text-xs border rounded px-1" /></td>
-                            <td className="p-1"><input value={editValues.nom} onChange={e => setEditValues({...editValues, nom: e.target.value})} className="w-24 text-xs border rounded px-1" /></td>
-                            <td className="p-1"><input value={editValues.prenom} onChange={e => setEditValues({...editValues, prenom: e.target.value})} className="w-24 text-xs border rounded px-1" /></td>
-                            <td className="p-1"><input value={editValues.cin} onChange={e => setEditValues({...editValues, cin: e.target.value})} className="w-20 text-xs border rounded px-1" /></td>
-                            <td className="p-1"><input value={editValues.numero_cnss} onChange={e => setEditValues({...editValues, numero_cnss: e.target.value})} className="w-20 text-xs border rounded px-1" /></td>
-                            <td className="p-1"><select value={editValues.situation_fam} onChange={e => setEditValues({...editValues, situation_fam: e.target.value})} className="text-xs border rounded px-1"><option value="C">C</option><option value="M">M</option><option value="D">D</option><option value="V">V</option></select></td>
-                            <td className="p-1"><input type="number" value={editValues.nombre_enfants} onChange={e => setEditValues({...editValues, nombre_enfants: parseInt(e.target.value) || 0})} className="w-12 text-xs border rounded px-1" /></td>
-                            <td className="p-1"><input value={editValues.fonction} onChange={e => setEditValues({...editValues, fonction: e.target.value})} className="w-24 text-xs border rounded px-1" /></td>
-                            <td className="p-1"><input value={editValues.type_contrat} onChange={e => setEditValues({...editValues, type_contrat: e.target.value})} className="w-16 text-xs border rounded px-1" /></td>
-                            <td className="p-1"><input value={editValues.date_recrutement || ''} onChange={e => setEditValues({...editValues, date_recrutement: e.target.value})} className="w-20 text-xs border rounded px-1" placeholder="YYYY-MM-DD" /></td>
-                            <td className="p-1"><input type="number" step="0.001" value={editValues.salaire_brut} onChange={e => setEditValues({...editValues, salaire_brut: parseFloat(e.target.value) || 0})} className="w-24 text-xs border rounded px-1 text-right" /></td>
+                            <td className="p-1"><input value={editValues.matricule} onChange={e => setEditValues({...editValues, matricule: e.target.value})} className="w-20 input-sm text-xs px-1" /></td>
+                            <td className="p-1"><input value={editValues.nom} onChange={e => setEditValues({...editValues, nom: e.target.value})} className="w-24 input-sm text-xs px-1" /></td>
+                            <td className="p-1"><input value={editValues.prenom} onChange={e => setEditValues({...editValues, prenom: e.target.value})} className="w-24 input-sm text-xs px-1" /></td>
+                            <td className="p-1"><input value={editValues.cin} onChange={e => setEditValues({...editValues, cin: e.target.value})} className="w-20 input-sm text-xs px-1" /></td>
+                            <td className="p-1"><input value={editValues.numero_cnss} onChange={e => setEditValues({...editValues, numero_cnss: e.target.value})} className="w-20 input-sm text-xs px-1" /></td>
+                            <td className="p-1"><select value={editValues.situation_fam} onChange={e => setEditValues({...editValues, situation_fam: e.target.value})} className="input-sm text-xs px-1"><option value="C">C</option><option value="M">M</option><option value="D">D</option><option value="V">V</option></select></td>
+                            <td className="p-1"><input type="number" value={editValues.nombre_enfants} onChange={e => setEditValues({...editValues, nombre_enfants: parseInt(e.target.value) || 0})} className="w-12 input-sm text-xs px-1" /></td>
+                            <td className="p-1"><input value={editValues.fonction} onChange={e => setEditValues({...editValues, fonction: e.target.value})} className="w-24 input-sm text-xs px-1" /></td>
+                            <td className="p-1"><input value={editValues.type_contrat} onChange={e => setEditValues({...editValues, type_contrat: e.target.value})} className="w-16 input-sm text-xs px-1" /></td>
+                            <td className="p-1"><input value={editValues.date_recrutement || ''} onChange={e => setEditValues({...editValues, date_recrutement: e.target.value})} className="w-20 input-sm text-xs px-1" placeholder="YYYY-MM-DD" /></td>
+                            <td className="p-1"><input type="number" step="0.001" value={editValues.salaire_brut} onChange={e => setEditValues({...editValues, salaire_brut: parseFloat(e.target.value) || 0})} className="w-24 input-sm text-xs px-1 text-right" /></td>
                             <td className="p-1 flex gap-1">
                               <button onClick={saveEditEmployee} className="p-1 text-green-600 hover:text-green-800"><Save size={14} /></button>
                               <button onClick={() => setEditingEmployeeIdx(null)} className="p-1 text-gray-400 hover:text-gray-600"><X size={14} /></button>
@@ -611,14 +611,14 @@ export default function BaudDossierPage() {
       {/* TAB: CONTROLE IA */}
       {tab === 'controle' && (
         <div className="space-y-4">
-          <div className="bg-white border rounded-lg p-4 space-y-3">
+          <div className="card p-4 space-y-3">
             <div className="flex items-center gap-3">
               <ShieldCheck size={20} className="text-blue-600" />
               <div>
                 <h3 className="font-medium text-sm">Verification IA</h3>
                 <p className="text-xs text-gray-400">Verifie, detecte et corrige automatiquement les anomalies</p>
               </div>
-              <button onClick={handleVerifyAI} disabled={verifying || employees.length === 0} className="ml-auto px-4 py-2 bg-blue-600 text-white rounded text-sm hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1">
+              <button onClick={handleVerifyAI} disabled={verifying || employees.length === 0} className="ml-auto px-4 py-2 btn btn-blue rounded text-sm hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1">
                 <ShieldCheck size={14} />{verifying ? 'Verification...' : 'Verifier avec IA'}
               </button>
             </div>
@@ -674,7 +674,7 @@ export default function BaudDossierPage() {
                 <div className="mt-3 p-3 bg-blue-50 border border-blue-200 rounded">
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-xs font-medium text-blue-700"><Wand2 size={12} className="inline mr-1" />{verifyResult.corrections.length} corrections de calcul</span>
-                    <button onClick={handleApplyCorrections} className="px-3 py-1 bg-blue-600 text-white text-xs rounded hover:bg-blue-700 flex items-center gap-1"><Wand2 size={12} />Appliquer</button>
+                    <button onClick={handleApplyCorrections} className="px-3 py-1 btn btn-blue text-xs rounded hover:bg-blue-700 flex items-center gap-1"><Wand2 size={12} />Appliquer</button>
                   </div>
                   <div className="space-y-1 max-h-40 overflow-y-auto">
                     {verifyResult.corrections.map((c: CorrectionAction, i: number) => (
@@ -702,16 +702,16 @@ export default function BaudDossierPage() {
                 <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-center"><div className="text-xs text-green-600">Total Net</div><div className="text-lg font-bold text-green-800">{totalNet.toFixed(3)}</div></div>
                 <div className="bg-purple-50 border border-purple-200 rounded-lg p-3 text-center"><div className="text-xs text-purple-600">Salaries</div><div className="text-lg font-bold text-purple-800">{salaryResults.size}</div></div>
               </div>
-              <div className="bg-white border rounded-lg overflow-x-auto">
+              <div className="card overflow-x-auto">
                 <table className="w-full text-sm">
-                  <thead><tr className="text-left text-xs text-gray-500 border-b bg-gray-50">
+                  <thead><tr className="text-left text-xs text-gray-500 border-b table-header">
                     <th className="p-2">Mat</th><th className="p-2">Nom</th><th className="p-2 text-right">Base</th>
                     <th className="p-2 text-right">Anc</th><th className="p-2 text-right">Transport</th><th className="p-2 text-right">Presence</th>
                     <th className="p-2 text-right">Brut</th><th className="p-2 text-right">CNSS</th><th className="p-2 text-right">IRPP</th><th className="p-2 text-right">CSS</th><th className="p-2 text-right">Net</th><th className="p-2 text-right">Net a payer</th>
                   </tr></thead>
                   <tbody className="divide-y">
                     {buildSalaryKeys(employees).map((key, idx) => { const r = salaryResults.get(key); const emp = employees[idx]; if (!r) return null; return (
-                      <tr key={key} className="hover:bg-gray-50">
+                      <tr key={key} className="row-hover">
                         <td className="p-2 font-mono text-xs">{emp.matricule}</td><td className="p-2 text-xs">{emp.nom} {emp.prenom}</td>
                         <td className="p-2 text-right font-mono text-xs">{r.salaire_de_base.toFixed(3)}</td>
                         <td className="p-2 text-right font-mono text-xs text-purple-600">{r.prime_anciennete > 0 ? `${r.prime_anciennete.toFixed(3)} (${r.taux_anciennete}%)` : '-'}</td>
@@ -734,7 +734,7 @@ export default function BaudDossierPage() {
       {tab === 'export' && (
         <div className="space-y-4">
           {/* Toggle mode export */}
-          <div className="bg-white border rounded-lg p-4 space-y-3">
+          <div className="card p-4 space-y-3">
             <div className="flex items-center gap-3">
               <FileSpreadsheet size={20} className="text-purple-600" />
               <h3 className="font-medium text-sm">Export Sage Paie 100</h3>
@@ -757,12 +757,12 @@ export default function BaudDossierPage() {
 
           {/* Mode: Variables — Sage fait le calcul */}
           {exportMode === 'variables' && (
-            <div className="bg-white border rounded-lg p-4 space-y-3">
+            <div className="card p-4 space-y-3">
               <div className="flex items-center gap-3">
                 <div className="flex-1">
                   <p className="text-xs text-gray-500">Prépare les variables d'entrée — Sage applique ses propres paramètres et barèmes</p>
                 </div>
-                <button onClick={generateSageVariablesExportHandler} disabled={generating || employees.length === 0} className="px-4 py-2 bg-purple-600 text-white rounded text-sm hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1">
+                <button onClick={generateSageVariablesExportHandler} disabled={generating || employees.length === 0} className="px-4 py-2 btn btn-accent rounded text-sm hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1">
                   {generating ? 'Generation...' : 'Generer + Exporter'}
                 </button>
               </div>
@@ -797,7 +797,7 @@ export default function BaudDossierPage() {
           )}
 
           {/* Export Salariés SAGE BTP — format fixe import */}
-          <div className="bg-white border rounded-lg p-4 space-y-3">
+          <div className="card p-4 space-y-3">
             <div className="flex items-center gap-3">
               <FileSpreadsheet size={20} className="text-green-600" />
               <h3 className="font-medium text-sm">Export Salariés SAGE BTP (format fixe)</h3>
@@ -808,7 +808,7 @@ export default function BaudDossierPage() {
                 {generating ? 'Generation...' : 'Generer export salaries'}
               </button>
               {sageSalariesResult && sageSalariesResult.lines.length > 0 && (
-                <button onClick={downloadSageSalariesTxt} className="px-4 py-2 bg-blue-600 text-white rounded text-sm hover:bg-blue-700 flex items-center gap-1">
+                <button onClick={downloadSageSalariesTxt} className="px-4 py-2 btn btn-blue rounded text-sm hover:bg-blue-700 flex items-center gap-1">
                   Telecharger .txt
                 </button>
               )}
@@ -904,12 +904,12 @@ export default function BaudDossierPage() {
 
           {/* Mode: Legacy — calcul interne */}
           {exportMode === 'legacy' && (
-            <div className="bg-white border rounded-lg p-4 space-y-3">
+            <div className="card p-4 space-y-3">
               <div className="flex items-center gap-3">
                 <div className="flex-1">
                   <p className="text-xs text-gray-500">Exporte les rubriques calculées par notre système — contrôle croisé avec Sage</p>
                 </div>
-                <button onClick={generateSageExport} disabled={generating || salaryResults.size === 0} className="px-4 py-2 bg-purple-600 text-white rounded text-sm hover:bg-purple-700 disabled:opacity-50 flex items-center gap-1">
+                <button onClick={generateSageExport} disabled={generating || salaryResults.size === 0} className="px-4 py-2 btn btn-accent rounded text-sm hover:bg-purple-700 disabled:opacity-50 flex items-center gap-1">
                   {generating ? 'Generation...' : 'Generer + Exporter'}
                 </button>
               </div>
@@ -978,7 +978,7 @@ export default function BaudDossierPage() {
           )}
 
           {exports.length > 0 && (
-            <div className="bg-white border rounded-lg p-4">
+            <div className="card p-4">
               <h3 className="font-medium text-sm mb-3">Fichiers générés</h3>
               <div className="space-y-2">
                 {exports.map((exp: any) => (

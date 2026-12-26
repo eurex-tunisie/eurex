@@ -12,12 +12,15 @@ import { alertState, formatDueDate, EXPORT_LABELS } from '../../lib/orgAlerts';
 import OrgAlerts from '../../components/OrgAlerts';
 import ProgressDonut, { DonutLegend } from '../../components/ProgressDonut';
 import Timeline from '../../components/Timeline';
+import E7tifel from '../../components/E7tifel';
+import { e7tifelDecision } from '../../lib/e7tifel';
+import { playSuccess, playAction, playError, playUnblock } from '../../lib/sound';
 import { SkeletonDossier } from '../../components/Skeleton';
 import {
   ArrowLeft, CheckCircle2, Circle, AlertTriangle, Lock, Unlock,
   Send, MessageSquare, ChevronDown, ChevronUp,
   ExternalLink, Eye, Users, UserRound, CalendarDays, Activity,
-  Pencil, Trash2, X, Check,
+  Pencil, Trash2, X, Check, Timer,
 } from 'lucide-react';
 
 // Libellés FR des actions d'audit (audit_log.action)
@@ -28,7 +31,9 @@ const AUDIT_LABELS: Record<string, string> = {
   task_deleted: 'Tâche supprimée',
   task_status_changed: 'Statut de tâche modifié',
   task_verified: 'Tâche vérifiée',
+  task_unvalidated: 'Validation annulée',
   task_returned: 'Renvoyée en correction',
+  task_returned_self: 'Reprise par le comptable',
   task_renamed: 'Tâche renommée',
   task_assigned: 'Tâche assignée',
   task_due_changed: 'Échéance modifiée',
@@ -59,6 +64,11 @@ function auditDetailsSummary(details: string | null): string {
     for (const k of ['reason', 'blocked_reason', 'justification', 'label', 'old_status', 'new_status', 'preview', 'message']) {
       if (d[k] !== undefined && d[k] !== null && d[k] !== '') parts.push(`${k}: ${d[k]}`);
     }
+    // Validation : qui etait present (comptables taguees) + note de l'expert
+    if (Array.isArray(d.verify_comptables) && d.verify_comptables.length) {
+      parts.push(`avec: ${d.verify_comptables.map((c: any) => c.full_name || c.id).join(', ')}`);
+    }
+    if (d.verify_note) parts.push(`note: ${d.verify_note}`);
     if (parts.length === 0) {
       const kv = Object.entries(d).filter(([, v]) => v !== undefined && v !== null && v !== '').slice(0, 3);
       for (const [k, v] of kv) parts.push(`${k}: ${v}`);
@@ -70,7 +80,7 @@ function auditDetailsSummary(details: string | null): string {
   }
 }
 
-type Tab = 'checklist' | 'documents' | 'notes' | 'timeline' | 'audit' | 'year';
+type Tab = 'checklist' | 'documents' | 'notes' | 'timeline' | 'audit' | 'year' | 'time';
 
 const STATUS_ICONS: Record<string, any> = {
   a_faire: Circle,
@@ -95,6 +105,8 @@ export default function OrgDossierPage() {
   const { state } = useOrgAuth();
   const isExpert = state.user?.role === 'expert' || state.user?.role === 'manager';
   const [dossier, setDossier] = useState<OrgDossier | null>(null);
+  // (le rappel 15 min est gere globalement par GlobalTimerReminder dans OrgLayout)
+  const [costSummary, setCostSummary] = useState<any>(null);
   const [loadError, setLoadError] = useState('');
   const [grantComp, setGrantComp] = useState('');
   const [grantDays, setGrantDays] = useState(7);
@@ -129,6 +141,11 @@ export default function OrgDossierPage() {
   const [showAddTask, setShowAddTask] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editTaskLabel, setEditTaskLabel] = useState('');
+  // Édition d'une norme depuis le dossier (expert/manager) : tâche en cours d'édition + valeurs h/min
+  const [normEditTaskId, setNormEditTaskId] = useState<string | null>(null);
+  const [normEditH, setNormEditH] = useState('');
+  const [normEditM, setNormEditM] = useState('');
+  const [normSaving, setNormSaving] = useState(false);
   const [comptables, setComptables] = useState<OrgComptable[]>([]);
   const [monthFilter, setMonthFilter] = useState<MonthFilter>(currentMonth());
   const [showAddDocFor, setShowAddDocFor] = useState<string | null>(null);
@@ -143,6 +160,7 @@ export default function OrgDossierPage() {
     if (!id) return;
     setLoadError('');
     orgApi.getDossier(id).then(setDossier).catch(e => { setLoadError(e.message || 'Erreur'); console.error(e); }).finally(() => setLoading(false));
+    if (isExpert) orgApi.getDossierCost(id).then(setCostSummary).catch(() => setCostSummary(null));
   };
 
   // Renfort : ouvrir / revoquer un acces temporaire (expert/manager)
@@ -181,27 +199,26 @@ export default function OrgDossierPage() {
     finally { setReportingBusy(false); }
   };
 
-  // Collaboration : taguer un autre comptable sur une tache (acces auto au dossier)
+  // Collaboration : taguer un autre comptable sur une tache (acces lecture + pointage tant que le tag existe)
   const [collabCands, setCollabCands] = useState<OrgCollabCandidate[]>([]);
   const [collabTaskId, setCollabTaskId] = useState<string | null>(null);
   const [collabUser, setCollabUser] = useState('');
-  const [collabDays, setCollabDays] = useState(7);
   const [collabBusy, setCollabBusy] = useState(false);
+  const [collabLoading, setCollabLoading] = useState(false);
 
   const openCollab = async (taskId: string) => {
     if (collabTaskId === taskId) { setCollabTaskId(null); return; }
     setCollabTaskId(taskId);
     setCollabUser('');
-    setCollabDays(7);
-    if (!collabCands.length) {
-      try { setCollabCands(await orgApi.listCollabCandidates(id!)); } catch (err: any) { alert(err.message); setCollabTaskId(null); }
-    }
+    setCollabLoading(true);
+    try { setCollabCands(await orgApi.listCollabCandidates(id!)); } catch (err: any) { alert(err.message); setCollabTaskId(null); }
+    finally { setCollabLoading(false); }
   };
   const submitCollab = async (taskId: string) => {
     if (!dossier || !collabUser) return;
     setCollabBusy(true);
     try {
-      await orgApi.addCollaborator(dossier.id, taskId, collabUser, collabDays);
+      await orgApi.addCollaborator(dossier.id, taskId, collabUser);
       setCollabTaskId(null);
       load();
       try { setCollabCands(await orgApi.listCollabCandidates(dossier.id)); } catch {}
@@ -218,6 +235,10 @@ export default function OrgDossierPage() {
   };
 
   useEffect(() => { load(); }, [id]);
+  useEffect(() => {
+    if (!id || !isExpert) { setCostSummary(null); return; }
+    orgApi.getDossierCost(id).then(setCostSummary).catch(() => setCostSummary(null));
+  }, [id, isExpert]);
 
   // Lien direct vers une tâche : /cabinet/dossier/<id>?task=<taskId>
   // et/ou vers un onglet : ?tab=documents|notes|timeline|year (depuis la recherche globale)
@@ -250,13 +271,57 @@ export default function OrgDossierPage() {
     if (isExpert) orgApi.getComptables().then(cs => setComptables(cs.filter(c => c.role === 'comptable'))).catch(() => {});
   }, [isExpert]);
 
-  // Live timer tick
+  // Raccourcis clavier : N = nouvelle tâche, S = démarrer/arrêter le chrono,
+  // Esc = fermer les modales.
   useEffect(() => {
-    const hasActiveTimer = dossier?.tasks?.some(t => t.timer_started_at) || !!dossier?.running_timers?.length;
-    if (!hasActiveTimer) return;
-    const interval = setInterval(() => setTimerNow(Date.now()), 1000);
-    return () => clearInterval(interval);
-  }, [dossier?.tasks]);
+    const handler = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      if (e.key === 'Escape') {
+        setLateTaskTarget(null);
+        setLateTaskReason('');
+        setReturnTaskTarget(null);
+        setReturnReason('');
+        setShowCloseModal(false);
+        return;
+      }
+      if (inInput) return;
+      if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        setShowAddTask(true);
+      } else if (e.key === 's' || e.key === 'S') {
+        e.preventDefault();
+        const myRunning = (dossier?.running_timers || []).find(r => r.user_id === state.user?.id);
+        if (myRunning) {
+          const t = dossier?.tasks?.find(x => x.id === myRunning.task_id);
+          if (t) stopTimer(t.id);
+        } else {
+          const first = dossier?.tasks?.find(t => t.status !== 'fait' && t.status !== 'bloque_client');
+          if (first) startTimer(first.id);
+        }
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [dossier, state.user?.id]);
+
+  // Garde-fou chrono : tant qu'un chrono tourne, on recharge pour refleter
+  // l'arret serveur (plafond norme + 30 mn ou coupure 18:00).
+  useEffect(() => {
+    if (!dossier?.running_timers?.length) return;
+    const iv = setInterval(() => { if (!document.hidden) load(); }, 60000);
+    return () => clearInterval(iv);
+  }, [dossier?.running_timers?.length]);
+
+  // Compteur live : sans ce tick, "Depuis" reste fige a 00:00:00 car timerNow
+  // n'etait initialise qu'une seule fois, au montage de la page.
+  const myTimerRunning = (dossier?.running_timers || []).some(r => r.user_id === state.user?.id);
+  useEffect(() => {
+    if (!myTimerRunning) return;
+    setTimerNow(Date.now());
+    const iv = setInterval(() => setTimerNow(Date.now()), 1000);
+    return () => clearInterval(iv);
+  }, [myTimerRunning]);
 
   const loadTimeline = async () => {
     if (!id) return;
@@ -278,16 +343,215 @@ export default function OrgDossierPage() {
     if (tab === 'audit' && id) loadAudit();
   }, [tab, id]);
 
+  // Deep-link : ?task=<id> -> etendre + scroller jusqu'a la tache (depuis le dashboard)
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const tid = params.get('task');
+    if (tid && dossier?.tasks?.some(t => t.id === tid)) {
+      const t = dossier.tasks.find(x => x.id === tid);
+      if (t?.month != null) setMonthFilter(t.month); else setMonthFilter('tous');
+      setExpandedTask(tid);
+      const go = () => document.getElementById('task-' + tid)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(go, 100);
+      setTimeout(go, 300);
+    }
+  }, [dossier?.id, location.search]);
+
   const [vdH, setVdH] = useState<Record<string, string>>({});
 
-  const updateTaskStatus = async (taskId: string, newStatus: string, reason?: string) => {
-    if (!dossier) return;
+  // Validation expert : note facultative + temps passe (modal), et annulation possible
+  const [verifyTaskTarget, setVerifyTaskTarget] = useState<OrgTask | null>(null);
+  const [verifyNote, setVerifyNote] = useState('');
+  const [verifyMins, setVerifyMins] = useState('5');
+  const [verifyComptables, setVerifyComptables] = useState<string[]>([]);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+
+  // Ouverture de la modale de validation : le comptable de la tache est coche par
+  // defaut (la verification se fait avec lui — son temps sera pointe aussi)
+  const openVerifyModal = (task: OrgTask) => {
+    setVerifyTaskTarget(task);
+    setVerifyNote('');
+    setVerifyMins('5');
+    setVerifyComptables([task.done_by || task.assigned_comptable_id || ''].filter(Boolean));
+  };
+
+  // Module Cabinet e7tifel : vidéo (fini dans les temps) / motif (après la norme)
+  // e7tifelLate : variante vidéo jouée APRÈS enregistrement du motif du retard.
+  const [showE7tifel, setShowE7tifel] = useState(false);
+  const [e7tifelLate, setE7tifelLate] = useState(false);
+  const [lateTaskTarget, setLateTaskTarget] = useState<OrgTask | null>(null);
+  const [lateTaskReason, setLateTaskReason] = useState('');
+  const [lateTaskBusy, setLateTaskBusy] = useState(false);
+  // Edition/suppression d'un pointage (temps pointé)
+  const [editTimeEntry, setEditTimeEntry] = useState<any | null>(null);
+  const [editTimeMins, setEditTimeMins] = useState('');
+  const [editTimeNote, setEditTimeNote] = useState('');
+  const [editTimeBusy, setEditTimeBusy] = useState(false);
+
+  const submitVerify = async () => {
+    if (!dossier || !verifyTaskTarget) return;
+    const mins = Number(verifyMins);
+    if (!Number.isFinite(mins) || mins < 0 || mins > 120) { alert('Temps invalide (0 à 120 minutes)'); return; }
+    setVerifyBusy(true);
     try {
-      await orgApi.updateTask(dossier.id, taskId, newStatus, reason);
+      await orgApi.verifyTask(dossier.id, verifyTaskTarget.id, { note: verifyNote, minutes: mins, comptables: verifyComptables });
+      setVerifyTaskTarget(null);
+      setVerifyNote('');
+      setVerifyMins('5');
+      load();
+    } catch (err: any) {
+      alert(err.message);
+    } finally {
+      setVerifyBusy(false);
+    }
+  };
+
+  const unverifyTask = async (task: OrgTask) => {
+    if (!dossier) return;
+    if (!confirm(`Annuler la validation de « ${task.label} » ? La tâche repasse en vérification (le pointage et la note de validation seront retirés).`)) return;
+    try {
+      await orgApi.unverifyTask(dossier.id, task.id);
       load();
     } catch (err: any) {
       alert(err.message);
     }
+  };
+
+  // Le comptable "proprietaire" d'une tache : assignee a lui ou qu'il a lui-meme rendu
+  const isTaskOwner = (task: OrgTask) =>
+    !!state.user && (task.assigned_comptable_id === state.user.id || task.done_by === state.user.id);
+
+  // Retour en correction par le comptable : a_verifier -> en_cours (motif requis)
+  const [returnTaskTarget, setReturnTaskTarget] = useState<OrgTask | null>(null);
+  const [returnReason, setReturnReason] = useState('');
+  const [returnBusy, setReturnBusy] = useState(false);
+
+  const openReturnModal = (task: OrgTask) => {
+    setReturnTaskTarget(task);
+    setReturnReason('');
+  };
+
+  const submitReturn = async () => {
+    if (!dossier || !returnTaskTarget) return;
+    const reason = returnReason.trim();
+    if (reason.length < 3) { alert('Motif requis (3 caractères minimum)'); return; }
+    setReturnBusy(true);
+    try {
+      await orgApi.returnTask(dossier.id, returnTaskTarget.id, reason);
+      setReturnTaskTarget(null);
+      load();
+    } catch (err: any) {
+      alert(err.message || 'Erreur lors du retour en correction');
+    } finally {
+      setReturnBusy(false);
+    }
+  };
+
+  // Temps passé d'une tâche : total enregistré + chronos encore ouverts (vivants)
+  const liveTaskSeconds = (task: OrgTask) => {
+    let secs = task.total_time_seconds || 0;
+    for (const r of dossier?.running_timers || []) {
+      if (r.task_id === task.id) secs += getLiveElapsed(r.started_at);
+    }
+    return secs;
+  };
+
+  const updateTaskStatus = async (taskId: string, newStatus: string, reason?: string) => {
+    if (!dossier) return;
+    // Module Cabinet e7tifel : une tâche passée en « fait » est comparée à la
+    // norme — dans les temps : vidéo de célébration au hasard ; après la norme :
+    // boîte obligatoire « motif du retard » AVANT d'envoyer la validation.
+    if (newStatus === 'fait') {
+      const task = dossier.tasks?.find(t => t.id === taskId);
+      const decision = task
+        ? e7tifelDecision(task.effective_norm_seconds ?? task.norm_seconds ?? null, liveTaskSeconds(task))
+        : null;
+    if (decision === 'motif' && task) {
+        setLateTaskTarget(task);
+        setLateTaskReason('');
+        return;
+      }
+      try {
+        await orgApi.updateTask(dossier.id, taskId, newStatus, reason);
+        if (decision === 'video') { setE7tifelLate(false); setShowE7tifel(true); playSuccess(); }
+        load();
+      } catch (err: any) {
+        playError();
+        alert(err.message);
+      }
+      return;
+    }
+    try {
+      await orgApi.updateTask(dossier.id, taskId, newStatus, reason);
+      playAction();
+      load();
+    } catch (err: any) {
+      playError();
+      alert(err.message);
+    }
+  };
+
+  // Confirmation de la boîte « motif du retard » : la tâche part en vérification
+  // (ou en « fait » pour l'expert) avec le motif enregistré dedans.
+  // Déblocage d'une tâche « Bloqué client » : repasse en « En cours » et
+  // efface la raison de blocage.
+  const unblockTask = async (task: OrgTask) => {
+    if (!dossier) return;
+    try {
+      await orgApi.updateTask(dossier.id, task.id, 'en_cours', '');
+      playUnblock();
+      load();
+    } catch (err: any) {
+      playError();
+      alert(err.message);
+    }
+  };
+
+  const confirmLate = async () => {
+    if (!dossier || !lateTaskTarget) return;
+    const reason = lateTaskReason.trim();
+    if (!reason) return;
+    setLateTaskBusy(true);
+    try {
+      await orgApi.updateTask(dossier.id, lateTaskTarget.id, 'fait', undefined, reason);
+      setLateTaskTarget(null);
+      setLateTaskReason('');
+      // Motif enregistré : la vidéo DÉDIÉE « après la norme » se joue
+      setE7tifelLate(true);
+      setShowE7tifel(true);
+      playSuccess();
+      load();
+    } catch (err: any) {
+      alert(err.message);
+    } finally {
+      setLateTaskBusy(false);
+    }
+  };
+
+  const openEditTime = (entry: any) => {
+    setEditTimeEntry(entry);
+    setEditTimeMins(String(Math.round((Number(entry.duration_seconds) || 0) / 60)));
+    setEditTimeNote(entry.note || '');
+  };
+  const submitEditTime = async () => {
+    if (!dossier || !editTimeEntry) return;
+    const mins = Number(editTimeMins);
+    if (!Number.isFinite(mins) || mins < 0) { alert('Durée invalide'); return; }
+    setEditTimeBusy(true);
+    try {
+      await orgApi.updateTimeEntry(dossier.id, editTimeEntry.id, { duration_seconds: Math.round(mins * 60), note: editTimeNote.trim() || null });
+      setEditTimeEntry(null);
+      load();
+    } catch (err: any) { alert(err.message); }
+    finally { setEditTimeBusy(false); }
+  };
+  const deleteTimeEntry = async (entry: any) => {
+    if (!dossier) return;
+    if (!confirm(`Supprimer ce pointage (${formatTime(Number(entry.duration_seconds) || 0)}) ? Le total de la tâche sera recalculé.`)) return;
+    try {
+      await orgApi.deleteTimeEntry(dossier.id, entry.id);
+      load();
+    } catch (err: any) { alert(err.message); }
   };
 
   // Delai de validation : compte a rebours (verify_due_at stocke en UTC)
@@ -558,6 +822,15 @@ export default function OrgDossierPage() {
     return Math.floor((timerNow - start) / 1000);
   };
 
+  // Garde-fou chrono : mon compteur ne s'affiche jamais au-dela du reste du
+  // jour (norme + 30 mn, et coupure 18:00 cote serveur).
+  const myTimerRemaining = dossier?.time_guard?.remaining_seconds ?? null;
+  const getMyLiveElapsed = (startedAt: string) => {
+    const raw = getLiveElapsed(startedAt);
+    return myTimerRemaining != null ? Math.min(raw, myTimerRemaining) : raw;
+  };
+  const myTimerAtLimit = (startedAt: string) => myTimerRemaining != null && getLiveElapsed(startedAt) >= myTimerRemaining;
+
   const addTask = async () => {
     if (!dossier || !newTaskLabel.trim()) return;
     const month = typeof monthFilter === 'number' ? monthFilter : null;
@@ -579,6 +852,43 @@ export default function OrgDossierPage() {
       load();
     } catch (err: any) {
       alert(err.message);
+    }
+  };
+
+  // Norme par tâche depuis le dossier (expert/manager) : upsert + rechargement.
+  // L'API écrit elle-même l'entrée d'audit (dossier_task_norm_updated).
+  const saveTaskNorm = async (task: any) => {
+    if (!dossier) return;
+    const h = Number(normEditH || 0), m = Number(normEditM || 0);
+    const seconds = h * 3600 + m * 60;
+    if (!Number.isInteger(h) || !Number.isInteger(m) || h < 0 || h > 720 || m < 0 || m > 59 || seconds < 60 || seconds > 86400 * 30) {
+      alert('Norme invalide (1 minute à 30 jours)');
+      return;
+    }
+    setNormSaving(true);
+    try {
+      await orgApi.upsertDossierTaskNorm(dossier.id, task.label, seconds);
+      setNormEditTaskId(null);
+      load();
+    } catch (err: any) {
+      alert(err.message || 'Erreur en enregistrant la norme');
+    } finally {
+      setNormSaving(false);
+    }
+  };
+
+  // Retour au modèle : supprime la norme dossier (repli sur norm_seconds du template)
+  const resetTaskNorm = async (task: any) => {
+    if (!dossier) return;
+    setNormSaving(true);
+    try {
+      await orgApi.upsertDossierTaskNorm(dossier.id, task.label, null);
+      setNormEditTaskId(null);
+      load();
+    } catch (err: any) {
+      alert(err.message || 'Erreur en réinitialisant la norme');
+    } finally {
+      setNormSaving(false);
     }
   };
 
@@ -622,7 +932,7 @@ export default function OrgDossierPage() {
       <p className="text-sm text-gray-500 max-w-md mx-auto">
         Ce dossier n'est pas assigné à votre compte. Demandez un renfort à l'expert/manager pour y accéder temporairement.
       </p>
-      <button onClick={() => navigate('/cabinet')} className="mt-4 px-4 py-2 bg-purple-600 text-white rounded-lg text-sm font-medium hover:bg-purple-700 transition-colors">
+      <button onClick={() => navigate('/cabinet')} className="mt-4 px-4 py-2 btn btn-accent rounded-lg text-sm font-medium hover:bg-purple-700 transition-colors">
         Retour au tableau de bord
       </button>
     </div>
@@ -700,7 +1010,7 @@ export default function OrgDossierPage() {
                   } catch (err: any) { alert(err.message); }
                 }}
                 title={t('alerts.client_type')}
-                className="text-xs border border-gray-200 rounded-lg px-2 py-0.5 focus:ring-2 focus:ring-amber-500 outline-none bg-white"
+                className="input-sm text-xs px-2 py-0.5"
               >
                 <option value="">— {t('alerts.cat_none')}</option>
                 <option value="morale">🏢 {t('alerts.cat_morale')}</option>
@@ -737,7 +1047,7 @@ export default function OrgDossierPage() {
             ) : null}
           </div>
         </div>
-        <div className="flex items-center gap-4 bg-white border border-gray-200 rounded-2xl px-4 py-3 shadow-sm">
+        <div className="flex items-center gap-4 card rounded-2xl px-4 py-3 shadow-sm">
           <ProgressDonut
             key={String(monthFilter)}
             fait={scopeStats.fait}
@@ -752,6 +1062,14 @@ export default function OrgDossierPage() {
             <p className="text-[11px] text-gray-400 mt-1">
               ⏱ {formatTime(dossier.tasks?.reduce((s: number, t: any) => s + (t.total_time_seconds || 0), 0) || 0)}
             </p>
+            {isExpert && (
+              <div className="mt-1 text-[11px]" data-testid="dossier-time-cost">
+                <p className="font-semibold text-emerald-700">
+                  Coût temps : {costSummary?.time_cost_complete && costSummary.total_time_cost_cents != null ? `${(costSummary.total_time_cost_cents / 100).toFixed(2)} DT` : 'à compléter (taux horaire manquant)'}
+                </p>
+                <p className="text-gray-400">La norme par tâche est indicative; le coût inclut le temps comptable et la vérification pointée.</p>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -767,7 +1085,7 @@ export default function OrgDossierPage() {
             <select
               value={grantComp}
               onChange={e => setGrantComp(e.target.value)}
-              className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-amber-500 outline-none"
+              className="input-field px-3 py-2 text-sm"
               title="Comptable bénéficiaire"
             >
               <option value="">Comptable : —</option>
@@ -778,7 +1096,7 @@ export default function OrgDossierPage() {
             <select
               value={grantDays}
               onChange={e => setGrantDays(Number(e.target.value))}
-              className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-amber-500 outline-none"
+              className="input-field px-3 py-2 text-sm"
               title="Durée du renfort"
             >
               <option value={1}>1 jour</option>
@@ -793,13 +1111,13 @@ export default function OrgDossierPage() {
               value={grantReason}
               onChange={e => setGrantReason(e.target.value)}
               placeholder="Motif du renfort"
-              className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-amber-500 outline-none"
+              className="input-field px-3 py-2 text-sm"
               onKeyDown={e => e.key === 'Enter' && openGrant()}
             />
             <button
               onClick={openGrant}
               disabled={!grantComp || !grantReason.trim() || grantBusy}
-              className="px-4 py-2 rounded-lg text-sm font-medium bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-50 transition-colors"
+              className="btn btn-orange px-4 py-2 rounded-lg text-sm font-medium"
             >
               Ouvrir l'accès
             </button>
@@ -856,7 +1174,7 @@ export default function OrgDossierPage() {
         {isExpert && dossier.status === 'cloture' && (
           <button
             onClick={() => { setNewDossierComp(dossier?.client_comptable_id || ''); setShowNewDossierModal(true); }}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-purple-600 text-white hover:bg-purple-700 transition-all"
+            className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium btn btn-accent hover:bg-purple-700 transition-all"
           >
             {t('dossier.open_next')}
           </button>
@@ -873,17 +1191,18 @@ export default function OrgDossierPage() {
           </a>
         )}
 
+        {/* Duplication de la checklist vers un autre exercice : expert partout,
+            comptable vers un exercice passe (retour arriere sur ses dossiers) */}
+        <button
+          onClick={() => { setDupYear(isExpert ? dossier.exercice + 1 : dossier.exercice - 1); setShowDup(true); }}
+          className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 transition-all"
+          title={isExpert ? 'Copier la checklist vers un autre exercice' : 'Dupliquer vers un exercice passé'}
+          data-testid="btn-duplicate-dossier"
+        >
+          📋 Dupliquer
+        </button>
         {isExpert && (
           <>
-            {/* Duplication de la checklist vers un autre exercice */}
-            <button
-              onClick={() => { setDupYear(dossier.exercice + 1); setShowDup(true); }}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 transition-all"
-              title="Copier la checklist vers un autre exercice"
-              data-testid="btn-duplicate-dossier"
-            >
-              📋 Dupliquer
-            </button>
             {/* Transfert du client vers un autre comptable */}
             <button
               onClick={() => { setTransferComp(''); setShowTransfer(true); }}
@@ -936,6 +1255,7 @@ export default function OrgDossierPage() {
           { key: 'notes' as Tab, label: t('dossier.notes'), count: dossier.notes.length },
           { key: 'timeline' as Tab, label: t('dossier.timeline') },
           ...(isExpert ? [{ key: 'audit' as Tab, label: 'Audit', icon: <Activity size={14} /> }] : []),
+          { key: 'time' as Tab, label: 'Heures', icon: <Timer size={14} /> },
         ]).map(t2 => (
           <button
             key={t2.key}
@@ -952,6 +1272,83 @@ export default function OrgDossierPage() {
           </button>
         ))}
       </div>
+
+      {tab === 'time' && (
+        <div className="space-y-3" data-testid="time-details-tab">
+          <div className="card p-4">
+            <h3 className="font-semibold text-sm text-gray-800">Détail des heures — {dossier.client_name}, exercice {dossier.exercice}</h3>
+            <p className="text-xs text-gray-500 mt-1">Temps pointé par tâche et intervenant, y compris la vérification. Le coût salarial reste confidentiel et réservé aux superviseurs.</p>
+          </div>
+          {(dossier.time_entries || []).length === 0 ? (
+            <div className="card p-8 text-center text-sm text-gray-400">Aucune heure enregistrée pour ce dossier.</div>
+          ) : (
+            <div className="card overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead><tr className="text-left text-xs font-semibold uppercase table-header">
+                    <th className="px-3 py-2">Tâche</th><th className="px-3 py-2">Partie</th><th className="px-3 py-2">Intervenant</th><th className="px-3 py-2">Date</th><th className="px-3 py-2 text-right">Temps pointé</th><th className="px-3 py-2">Note</th><th className="px-3 py-2 text-right">Actions</th>
+                  </tr></thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(dossier.time_entries || []).map((entry: any) => (
+                      <tr key={entry.id} data-testid="dashboard-time-entry">
+                        <td className="px-3 py-2">{entry.task_label}</td>
+                        <td className="px-3 py-2 text-xs">
+                          <span className={`px-1.5 py-0.5 rounded-full font-medium ${entry.task_part === 'entreprise' ? 'bg-amber-50 text-amber-700' : 'bg-blue-50 text-blue-700'}`}>
+                            {entry.task_part === 'entreprise' ? 'Entreprise' : 'Comptable'}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2">{entry.user_name} <span className="text-xs text-gray-400">({entry.user_role_label || entry.user_role || ''})</span></td>
+                        <td className="px-3 py-2 text-xs text-gray-500">{new Date(String(entry.started_at).replace(' ', 'T') + 'Z').toLocaleString('fr-FR')}</td>
+                        <td className="px-3 py-2 text-right font-mono">{formatTime(Number(entry.duration_seconds) || 0)}</td>
+                        <td className="px-3 py-2 text-xs text-gray-500">{entry.note || '-'}</td>
+                      <td className="px-3 py-2 text-right">
+                        {(entry.user_id === state.user?.id || isExpert) && (
+                          <div className="flex gap-1 justify-end">
+                            <button onClick={() => openEditTime(entry)} className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-600 hover:bg-blue-100" title="Modifier">✎</button>
+                            <button onClick={() => deleteTimeEntry(entry)} className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-50 text-red-600 hover:bg-red-100" title="Supprimer">🗑</button>
+                          </div>
+                        )}
+                      </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="border-t px-3 py-2 text-right font-semibold text-sm">
+                Total dossier : {formatTime((dossier.time_entries || []).reduce((sum: number, entry: any) => sum + (Number(entry.duration_seconds) || 0), 0))}
+                {' · '}
+                <span className="text-blue-700">Comptable {formatTime((dossier.time_by_part?.entreprise || 0) + (dossier.time_by_part?.comptable || 0))}</span>
+              </div>
+            </div>
+          )}
+          {isExpert && costSummary?.time_cost_by_user?.length > 0 && (
+            <div className="card overflow-hidden" data-testid="dossier-cost-by-user">
+              <div className="px-3 py-2 bg-gray-50 border-b text-sm font-semibold text-gray-700">Coût du temps par intervenant (confidentiel)</div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead><tr className="text-left text-xs font-semibold uppercase table-header">
+                    <th className="px-3 py-2">Intervenant</th><th className="px-3 py-2">Rôle</th><th className="px-3 py-2 text-right">Temps</th><th className="px-3 py-2 text-right">Taux horaire</th><th className="px-3 py-2 text-right">Coût</th>
+                  </tr></thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {costSummary.time_cost_by_user.map((r: any) => (
+                      <tr key={r.user_id}>
+                        <td className="px-3 py-2">{r.full_name}</td>
+                        <td className="px-3 py-2 text-xs text-gray-500">{r.role_label || r.role}</td>
+                        <td className="px-3 py-2 text-right font-mono">{formatTime(Number(r.seconds) || 0)}</td>
+                        <td className="px-3 py-2 text-right text-xs text-gray-500">{r.hourly_cost_cents == null ? '—' : `${(r.hourly_cost_cents / 100).toFixed(2)} DT/h`}</td>
+                        <td className="px-3 py-2 text-right font-semibold text-emerald-700">{r.cost_cents == null ? 'à compléter' : `${(r.cost_cents / 100).toFixed(2)} DT`}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="border-t px-3 py-2 text-right font-semibold text-sm">
+                Total : {costSummary.time_cost_complete && costSummary.total_time_cost_cents != null ? `${(costSummary.total_time_cost_cents / 100).toFixed(2)} DT` : 'à compléter (taux horaire manquant)'}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Tab: Checklist */}
       {tab === 'checklist' && (
@@ -1013,7 +1410,7 @@ export default function OrgDossierPage() {
               ] as const).map(col => {
                 const list = filterTasksByMonth(dossier.tasks, monthFilter).filter(t => t.status === col.key);
                 return (
-                  <div key={col.key} className={`bg-white border rounded-xl p-2.5 ${col.cls}`} data-testid={`kanban-col-${col.key}`}>
+                  <div key={col.key} className={`card p-2.5 ${col.cls}`} data-testid={`kanban-col-${col.key}`}>
                     <h4 className="text-[11px] font-bold text-gray-600 uppercase tracking-wide flex items-center gap-1.5 mb-2">
                       <span className={`inline-block w-2 h-2 rounded-full ${col.dot}`} />
                       {col.title}
@@ -1023,6 +1420,16 @@ export default function OrgDossierPage() {
                       {list.map(task => (
                         <div key={task.id} className="bg-gray-50 border border-gray-100 rounded-lg p-2" data-testid="kanban-card">
                           <p className="text-xs font-medium text-gray-700 leading-snug">{task.label}</p>
+                           {(task.effective_norm_seconds ?? task.norm_seconds) != null && (
+                             <p className="text-[10px] mt-0.5">
+                               <span className="text-indigo-600">⏱ Norme {formatTime(task.effective_norm_seconds ?? task.norm_seconds ?? 0)}</span>
+                               {Number(task.total_time_seconds || 0) > (task.effective_norm_seconds ?? task.norm_seconds ?? 0) && (
+                                 <span className="ml-1 font-bold text-red-700" data-testid="kanban-over-norm" title={`Temps total ${formatTime(task.total_time_seconds)}`}>
+                                   ⚠ +{formatTime(Number(task.total_time_seconds) - (task.effective_norm_seconds ?? task.norm_seconds ?? 0))} au-dessus
+                                 </span>
+                               )}
+                             </p>
+                           )}
                           {task.month && (
                             <p className="text-[10px] text-gray-400 mt-0.5">{monthLabel(task.month)}</p>
                           )}
@@ -1041,16 +1448,23 @@ export default function OrgDossierPage() {
                             )}
                             {task.status === 'a_verifier' && (
                               <>
-                                <button onClick={() => updateTaskStatus(task.id, 'fait')} className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-600 hover:bg-emerald-100">✓ Valider</button>
-                                <button onClick={() => updateTaskStatus(task.id, 'en_cours')} className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-600 hover:bg-amber-100">↩</button>
+                                <button onClick={() => { if (isExpert) openVerifyModal(task); else updateTaskStatus(task.id, 'fait'); }} className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-600 hover:bg-emerald-100">✓ Valider</button>
+                                {(isExpert || isTaskOwner(task)) && (
+                                  <button onClick={() => openReturnModal(task)} className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-600 hover:bg-amber-100" title="Renvoyer en correction" data-testid="task-return-btn">↩</button>
+                                )}
                               </>
                             )}
                             {task.status === 'fait' && (
                               <button onClick={() => updateTaskStatus(task.id, 'en_cours')} className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-gray-100 text-gray-600 hover:bg-gray-200">↩ Rouvrir</button>
                             )}
                             {task.status === 'bloque_client' && (
-                              <button onClick={() => updateTaskStatus(task.id, 'en_cours')} className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-600 hover:bg-blue-100">▶ Débloquer</button>
+                              <button onClick={() => unblockTask(task)} className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-600 hover:bg-blue-100" data-testid="task-unblock-btn">▶ Débloquer</button>
                             )}
+                             {task.status !== 'fait' && (dossier?.running_timers || []).some(r => r.task_id === task.id && r.user_id === state.user?.id) ? (
+                               <button onClick={(e) => { e.stopPropagation(); stopTimer(task.id); }} className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-50 text-red-600 hover:bg-red-100">⏹</button>
+                             ) : task.status !== 'fait' ? (
+                               <button onClick={(e) => { e.stopPropagation(); startTimer(task.id); }} className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-600 hover:bg-emerald-100">▶</button>
+                             ) : null}
                           </div>
                         </div>
                       ))}
@@ -1099,7 +1513,7 @@ export default function OrgDossierPage() {
                 key={task.id}
                 id={`task-${task.id}`}
                 data-testid="task-row"
-                className={`bg-white border rounded-xl overflow-hidden transition-all ${
+                className={`card overflow-hidden transition-all ${
                   isBlocked ? 'border-red-200' : 'border-gray-200'
                 } ${highlightTaskId === task.id ? 'border-red-500 ring-2 ring-red-400 shadow-lg shadow-red-100' : ''}`}
               >
@@ -1161,6 +1575,89 @@ export default function OrgDossierPage() {
                       📅 {formatDueDate(task.due_date)}
                     </span>
                   )}
+                  {(() => {
+                     const norm = task.effective_norm_seconds ?? task.norm_seconds ?? null;
+                     const over = norm != null && Number(task.total_time_seconds || 0) > norm;
+                     // Expert/manager : clic sur le badge pour éditer la norme depuis le dossier
+                     if (isExpert && normEditTaskId === task.id) {
+                       return (
+                         <span className="inline-flex items-center gap-1 text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded-full whitespace-nowrap" onClick={e => e.stopPropagation()} data-testid="task-norm-editor">
+                           <span className="font-semibold">⏱ Norme</span>
+                           <input type="number" min="0" max="720" value={normEditH} onChange={e => setNormEditH(e.target.value)} className="w-9 px-1 py-0.5 text-[10px] text-gray-800 border border-indigo-200 rounded" placeholder="h" aria-label="Heures norme tâche" autoFocus />
+                           <span>h</span>
+                           <input type="number" min="0" max="59" value={normEditM} onChange={e => setNormEditM(e.target.value)} className="w-9 px-1 py-0.5 text-[10px] text-gray-800 border border-indigo-200 rounded" placeholder="min" aria-label="Minutes norme tâche" />
+                           <span>min</span>
+                           <button onClick={e => { e.stopPropagation(); saveTaskNorm(task); }} disabled={normSaving} className="font-bold text-emerald-700 hover:text-emerald-900 disabled:opacity-50" title="Enregistrer la norme">{normSaving ? '…' : '✓'}</button>
+                           <button onClick={e => { e.stopPropagation(); resetTaskNorm(task); }} disabled={normSaving} className="font-bold text-gray-500 hover:text-gray-700 disabled:opacity-50" title="Réinitialiser au modèle">↩</button>
+                           <button onClick={e => { e.stopPropagation(); setNormEditTaskId(null); }} className="font-bold text-red-500 hover:text-red-700" title="Annuler">✕</button>
+                         </span>
+                       );
+                     }
+                     return (
+                       <>
+                         <span
+                           className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full whitespace-nowrap ${isExpert ? 'cursor-pointer hover:bg-indigo-100' : ''} ${over ? 'text-red-700 bg-red-50' : 'text-indigo-700 bg-indigo-50'}`}
+                           title={isExpert
+                             ? `Norme de temps pour cette tâche${task.dossier_norm_seconds != null ? ' (norme entreprise)' : ''} — cliquer pour modifier`
+                             : `Norme de temps pour cette tâche${task.dossier_norm_seconds != null ? ' (norme entreprise)' : ''}`}
+                           data-testid="task-norm"
+                           onClick={e => {
+                             if (!isExpert) return;
+                             e.stopPropagation();
+                             setNormEditTaskId(task.id);
+                             setNormEditH(norm == null ? '' : String(Math.floor(norm / 3600)));
+                             setNormEditM(norm == null ? '' : String(Math.floor((norm % 3600) / 60)));
+                           }}
+                         >
+                           ⏱ Norme {norm != null ? formatTime(norm) : '— à définir'}
+                         </span>
+                         {over && (
+                           <span
+                             className="text-[10px] font-bold text-red-700 bg-red-100 px-1.5 py-0.5 rounded-full whitespace-nowrap"
+                             title={`Temps total ${formatTime(task.total_time_seconds)} — norme ${formatTime(norm)}`}
+                             data-testid="task-over-norm"
+                           >
+                             ⚠ +{formatTime(Number(task.total_time_seconds) - norm)} au-dessus
+                           </span>
+                         )}
+                       </>
+                     );
+                   })()}
+                   {(() => {
+                     const myRunning = (dossier?.running_timers || []).find(r => r.task_id === task.id && r.user_id === state.user?.id);
+                     if (task.status === 'fait') return null;
+                     if (myRunning) {
+                       return (
+                         <button
+                           data-testid="timer-stop-inline"
+                           onClick={(e) => { e.stopPropagation(); stopTimer(task.id); }}
+                           className="text-[10px] font-semibold text-red-700 bg-red-50 px-2 py-0.5 rounded-full whitespace-nowrap hover:bg-red-100"
+                           title="Arrêter votre chrono sur cette tâche"
+                         >
+                           ⏹ Arrêter {formatTime(getMyLiveElapsed(myRunning.started_at))}
+                         </button>
+                       );
+                     }
+                     return (
+                       <button
+                         data-testid="timer-start-inline"
+                         onClick={(e) => { e.stopPropagation(); startTimer(task.id); }}
+                         className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full whitespace-nowrap hover:bg-emerald-100"
+                         title="Démarrer le chrono sur cette tâche"
+                       >
+                         ▶ Commencer
+                       </button>
+                     );
+                   })()}
+                   {task.status === 'bloque_client' && (
+                    <button
+                      data-testid="task-unblock-btn-inline"
+                      onClick={(e) => { e.stopPropagation(); unblockTask(task); }}
+                      className="text-[10px] font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full whitespace-nowrap hover:bg-blue-100"
+                    >
+                      ▶ Débloquer
+                    </button>
+                  )}
                   {task.status === 'a_verifier' && task.verify_due_at && editingTaskId !== task.id && (
                     <span
                       title="Délai de validation (fixé par l'expert/manager)"
@@ -1180,6 +1677,7 @@ export default function OrgDossierPage() {
                       {formatTime(task.total_time_seconds)}
                     </span>
                   )}
+                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-blue-50 text-blue-700">Comptable</span>
                   {task.assigned_comptable_name && (
                     <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-full font-medium">
                       <UserRound size={10} />
@@ -1196,6 +1694,19 @@ export default function OrgDossierPage() {
                       Travaillé par {task.done_by_name}
                     </span>
                   )}
+                  {(() => {
+                    const mine = (task.collaborators || []).find(c => c.user_id === state.user?.id);
+                    if (!mine) return null;
+                    return (
+                      <span
+                        className="inline-flex items-center gap-1 text-[10px] text-indigo-700 bg-indigo-100 px-1.5 py-0.5 rounded-full font-medium"
+                        title={mine.added_by_name ? `Vous avez été tagué par ${mine.added_by_name}` : 'Vous êtes tagué sur cette tâche'}
+                        data-testid="task-tagged-me"
+                      >
+                        👥 Vous êtes tagué{mine.added_by_name ? ` par ${mine.added_by_name}` : ''}
+                      </span>
+                    );
+                  })()}
                   {task.status === 'fait' && task.verified_by_name && (
                     <span
                       className="text-[10px] text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded-full font-medium"
@@ -1203,6 +1714,15 @@ export default function OrgDossierPage() {
                       data-testid="tag-verified-by"
                     >
                       ✓ Vérifié par {task.verified_by_name} ({task.verified_by_role || 'expert'})
+                    </span>
+                  )}
+                  {task.late_reason && (
+                    <span
+                      className="inline-flex items-center gap-1 text-[10px] text-orange-700 bg-orange-50 px-1.5 py-0.5 rounded-full font-medium"
+                      title="Motif de retard : tâche terminée après la norme"
+                      data-testid="tag-late-reason"
+                    >
+                      🕐 Terminé après la norme — {task.late_reason}
                     </span>
                   )}
                   {isBlocked && (
@@ -1225,7 +1745,7 @@ export default function OrgDossierPage() {
 
                 {isExpanded && (
                   <div className="px-3 pb-3 pt-1 border-t border-gray-100">
-                    {/* Timer section : chrono par comptable (plusieurs comptables en parallele sur la meme tache) */}
+                    {/* Timer section : le temps du cabinet est comptabilisé côté Comptable. */}
                     <div className="flex items-center gap-3 mb-3 p-2 bg-gray-50 rounded-lg">
                       {(() => {
                         const running = (dossier?.running_timers || []).filter(r => r.task_id === task.id);
@@ -1239,8 +1759,13 @@ export default function OrgDossierPage() {
                                 <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
                                 <span className="text-xs text-gray-500">Depuis</span>
                                 <span className="text-sm font-mono font-bold text-red-600" data-testid="my-timer-elapsed">
-                                  {formatTime(getLiveElapsed(mine.started_at))}
+                                  {formatTime(getMyLiveElapsed(mine.started_at))}
                                 </span>
+                                {myTimerAtLimit(mine.started_at) && (
+                                  <span className="text-[10px] font-semibold text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded-full" data-testid="my-timer-limit">
+                                    plafond atteint
+                                  </span>
+                                )}
                               </div>
                               {others.length > 0 && (
                                 <span className="text-[11px] text-orange-600 font-medium" data-testid="other-timers">
@@ -1266,6 +1791,18 @@ export default function OrgDossierPage() {
                                 '⏱ Pas encore chronométré'
                               )}
                             </span>
+                            {(() => {
+                              const norm = task.effective_norm_seconds ?? task.norm_seconds ?? null;
+                              if (norm == null) return null;
+                              const over = task.total_time_seconds > norm;
+                              return <span className={`text-[11px] rounded px-2 py-1 ${over ? 'text-red-700 bg-red-50 font-semibold' : 'text-indigo-700 bg-indigo-50'}`} data-testid="task-norm-detail">
+                                {over && '⚠ '}{norm != null && `Norme ${formatTime(norm)} · ${over ? `+${formatTime(task.total_time_seconds - norm)} au-dessus` : `${formatTime(norm - task.total_time_seconds)} restantes`}`}
+                              </span>;
+                            })()}
+                            {isExpert && task.dossier_norm_seconds != null && <span className="text-[10px] text-violet-600">(norme entreprise)</span>}
+                            {isExpert && task.time_cost_cents != null && (
+                              <span className="text-[11px] text-emerald-700 bg-emerald-50 rounded px-2 py-1" data-testid="task-time-cost">Coût { (task.time_cost_cents / 100).toFixed(2) } DT</span>
+                            )}
                             {others.length > 0 && (
                               <span className="text-[11px] text-orange-600 font-medium" data-testid="other-timers">
                                 ⏱ {othersNames} chronomètre
@@ -1300,8 +1837,9 @@ export default function OrgDossierPage() {
                           key={c.user_id}
                           data-testid="task-collab"
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[11px] font-medium"
+                          title={c.added_by_name ? `Tagué par ${c.added_by_name}` : undefined}
                         >
-                          {c.full_name}
+                          {c.full_name}{c.user_id === state.user?.id ? ' (vous)' : ''}
                           <button
                             onClick={() => removeCollab(task.id, c.user_id)}
                             title="Retirer le collaborateur"
@@ -1316,42 +1854,36 @@ export default function OrgDossierPage() {
                         <button
                           onClick={() => openCollab(task.id)}
                           data-testid="task-collab-add"
-                          className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-indigo-600 text-white hover:bg-indigo-700 transition-all"
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-medium btn btn-indigo hover:bg-indigo-700 transition-all"
                         >
                           + Taguer un comptable
                         </button>
                       )}
                       {collabTaskId === task.id && (
                         <div className="flex flex-wrap items-center gap-1.5 w-full">
-                          <select
-                            value={collabUser}
-                            onChange={e => setCollabUser(e.target.value)}
-                            data-testid="task-collab-select"
-                            className="border border-indigo-200 rounded-lg px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-indigo-500 outline-none max-w-[190px]"
-                          >
-                            <option value="">Choisir un comptable…</option>
-                            {collabCands.map(c => (
-                              <option key={c.id} value={c.id}>{c.full_name}{c.has_access ? ' (accès)' : ''}</option>
-                            ))}
-                          </select>
-                          <select
-                            value={collabDays}
-                            onChange={e => setCollabDays(Number(e.target.value))}
-                            data-testid="task-collab-days"
-                            className="border border-indigo-200 rounded-lg px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                          >
-                            <option value={1}>1 jour</option>
-                            <option value={7}>7 jours</option>
-                            <option value={30}>30 jours</option>
-                            <option value={180}>6 mois</option>
-                            <option value={365}>1 an</option>
-                            <option value={0}>À vie</option>
-                          </select>
+                          {collabLoading ? (
+                            <span className="inline-flex items-center gap-2 text-xs text-indigo-600 px-2 py-1" data-testid="task-collab-loading">
+                              <span className="inline-block w-3.5 h-3.5 border-2 border-indigo-300 border-t-indigo-600 rounded-full animate-spin" />
+                              Chargement des comptables…
+                            </span>
+                          ) : (
+                            <select
+                              value={collabUser}
+                              onChange={e => setCollabUser(e.target.value)}
+                              data-testid="task-collab-select"
+                              className="border border-indigo-200 rounded-lg px-2 py-1 text-xs bg-white focus:ring-2 focus:ring-indigo-500 outline-none max-w-[190px]"
+                            >
+                              <option value="">Choisir un comptable…</option>
+                              {collabCands.map(c => (
+                                <option key={c.id} value={c.id}>{c.full_name}{c.has_access ? ' (accès)' : ''}</option>
+                              ))}
+                            </select>
+                          )}
                           <button
                             onClick={() => submitCollab(task.id)}
                             disabled={!collabUser || collabBusy}
                             data-testid="task-collab-confirm"
-                            className="px-2.5 py-1 rounded-lg text-xs font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                            className="px-2.5 py-1 rounded-lg text-xs font-medium btn btn-indigo hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
                           >
                             {collabBusy ? '…' : '✓ Taguer'}
                           </button>
@@ -1362,7 +1894,7 @@ export default function OrgDossierPage() {
                             ✕
                           </button>
                           <span className="text-[10px] text-indigo-500 w-full">
-                            Le comptable reçoit un accès temporaire au dossier et chronomètre sa part des heures.
+                            Le comptable peut pointer son temps sur cette tâche tant que le tag existe (pas d'accès renfort).
                           </span>
                         </div>
                       )}
@@ -1429,7 +1961,7 @@ export default function OrgDossierPage() {
                         />
                         <button
                           onClick={() => addManualTime(task.id)}
-                          className="ml-auto px-3 py-1.5 rounded-lg text-xs font-medium bg-purple-600 text-white hover:bg-purple-700 transition-all"
+                          className="ml-auto px-3 py-1.5 rounded-lg text-xs font-medium btn btn-accent hover:bg-purple-700 transition-all"
                         >
                           ✓ Ajouter
                         </button>
@@ -1460,9 +1992,25 @@ export default function OrgDossierPage() {
                               <span className="font-mono font-bold text-purple-700">{formatTime(e.duration_seconds || 0)}</span>
                               <span className="text-gray-500">{e.user_name}</span>
                               <span className="text-gray-400">
-                                {new Date(e.started_at).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                                {new Date(String(e.started_at).replace(' ', 'T') + 'Z').toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
                               </span>
                               {e.note && <span className="text-purple-600 italic flex-1 min-w-[120px]">📝 {e.note}</span>}
+                              {(e.user_id === state.user?.id || isExpert) && (
+                                <span className="flex gap-1 ml-auto">
+                                  <button
+                                    data-testid="task-time-entry-edit"
+                                    onClick={() => openEditTime(e)}
+                                    title="Modifier ce pointage"
+                                    className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-600 hover:bg-blue-100"
+                                  >✎</button>
+                                  <button
+                                    data-testid="task-time-entry-delete"
+                                    onClick={() => deleteTimeEntry(e)}
+                                    title="Supprimer ce pointage"
+                                    className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-50 text-red-600 hover:bg-red-100"
+                                  >🗑</button>
+                                </span>
+                              )}
                             </div>
                           ))}
                         </div>
@@ -1496,7 +2044,7 @@ export default function OrgDossierPage() {
                           <select
                             value={task.assigned_comptable_id || ''}
                             onChange={e => assignTask(task.id, e.target.value || null)}
-                            className="border border-gray-200 rounded-lg px-2 py-1 text-xs focus:ring-2 focus:ring-purple-500 outline-none max-w-[150px]"
+                            className="input-sm px-2 py-1 text-xs max-w-[150px]"
                           >
                             <option value="">Aucun comptable</option>
                             {comptables.filter(c => c.is_active).map(c => (
@@ -1525,15 +2073,30 @@ export default function OrgDossierPage() {
                           {t('status.fait')}
                         </button>
                       )}
+                      {task.status === 'bloque_client' && (
+                        <button onClick={() => unblockTask(task)} className="px-3 py-1.5 rounded-lg text-xs bg-blue-50 text-blue-600 hover:bg-blue-100 font-semibold" data-testid="task-unblock-btn-detail">
+                          ▶ Débloquer
+                        </button>
+                      )}
                       {task.status === 'a_verifier' && isExpert && (
-                        <button onClick={() => updateTaskStatus(task.id, 'fait')} className="px-3 py-1.5 rounded-lg text-xs bg-amber-100 text-amber-800 hover:bg-amber-200 font-semibold">
+                        <button onClick={() => openVerifyModal(task)} className="px-3 py-1.5 rounded-lg text-xs bg-amber-100 text-amber-800 hover:bg-amber-200 font-semibold" data-testid="task-verify-btn">
                           ✅ {t('status.a_verifier_ok')}
+                        </button>
+                      )}
+                      {task.status === 'fait' && isExpert && !!task.verified_by_name && (
+                        <button onClick={() => unverifyTask(task)} className="px-3 py-1.5 rounded-lg text-xs bg-gray-100 text-gray-600 hover:bg-gray-200" data-testid="task-unverify-btn">
+                          ↩ Annuler la validation
                         </button>
                       )}
                       {task.status === 'a_verifier' && !isExpert && (
                         <span className="px-3 py-1.5 rounded-lg text-xs bg-amber-50 text-amber-700 border border-amber-200 font-medium">
                           ⏳ {t('status.a_verifier_pending')}
                         </span>
+                      )}
+                      {task.status === 'a_verifier' && !isExpert && isTaskOwner(task) && (
+                        <button onClick={() => openReturnModal(task)} className="px-3 py-1.5 rounded-lg text-xs bg-amber-100 text-amber-800 hover:bg-amber-200 font-semibold" data-testid="task-return-btn-detail">
+                          ↩ Reprendre
+                        </button>
                       )}
                       {task.status !== 'bloque_client' && task.status !== 'fait' && (
                         <button
@@ -1587,7 +2150,7 @@ export default function OrgDossierPage() {
                               if (e.key === 'Escape') setShowAddDocFor(null);
                             }}
                             placeholder={t('dossier.doc_label')}
-                            className="w-full border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                            className="input-field w-full px-2.5 py-1.5 text-xs"
                           />
                           <div className="flex gap-2">
                             <input
@@ -1598,12 +2161,12 @@ export default function OrgDossierPage() {
                                 if (e.key === 'Escape') setShowAddDocFor(null);
                               }}
                               placeholder={t('dossier.doc_url')}
-                              className="flex-1 min-w-0 border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                              className="input-field flex-1 min-w-0 px-2.5 py-1.5 text-xs"
                             />
                             <button
                               onClick={() => addDocument(task.id)}
                               disabled={!newDocLabel.trim()}
-                              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 transition-all whitespace-nowrap"
+                              className="px-3 py-1.5 rounded-lg text-xs font-medium btn btn-blue hover:bg-blue-700 disabled:opacity-50 transition-all whitespace-nowrap"
                             >
                               {t('dossier.save')}
                             </button>
@@ -1681,7 +2244,7 @@ export default function OrgDossierPage() {
                     onChange={e => setNewTaskLabel(e.target.value)}
                     onKeyDown={e => { if (e.key === 'Enter' && newTaskLabel.trim()) addTask(); if (e.key === 'Escape') { setShowAddTask(false); setNewTaskLabel(''); } }}
                     placeholder="Libellé de la nouvelle tâche..."
-                    className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none"
+                    className="input-field flex-1 px-3 py-2 text-sm"
                   />
                   <span className="text-[11px] text-gray-500 whitespace-nowrap bg-gray-50 px-2 py-1.5 rounded-lg">
                     {typeof monthFilter === 'number' ? `📅 ${monthLabel(monthFilter)}` : `📆 ${t('dossier.filter_annual')}`}
@@ -1689,7 +2252,7 @@ export default function OrgDossierPage() {
                   <button
                     onClick={addTask}
                     disabled={!newTaskLabel.trim()}
-                    className="px-4 py-2 rounded-lg text-sm font-medium bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-50 transition-all"
+                    className="px-4 py-2 rounded-lg text-sm font-medium btn btn-accent hover:bg-purple-700 disabled:opacity-50 transition-all"
                   >
                     Ajouter
                   </button>
@@ -1727,7 +2290,7 @@ export default function OrgDossierPage() {
                 <button
                   key={String(group.month)}
                   onClick={() => { setMonthFilter(group.month ?? 'annuel'); setTab('checklist'); }}
-                  className={`bg-white border rounded-xl p-3 text-left transition-all ${
+                  className={`card p-3 text-left transition-all ${
                     group.stats.total === 0
                       ? 'border-dashed border-gray-200 opacity-50'
                       : 'border-gray-200 hover:border-purple-300 hover:shadow-sm'
@@ -1765,7 +2328,7 @@ export default function OrgDossierPage() {
           {dossier.documents.map(doc => {
             const kind = docOpenKind(doc);
             return (
-            <div key={doc.id} className={`bg-white border rounded-xl p-3 flex items-center gap-3 ${
+            <div key={doc.id} className={`card p-3 flex items-center gap-3 ${
               doc.received ? 'border-emerald-200 bg-emerald-50/30' : 'border-gray-200'
             }`}>
               <span className="text-lg leading-none">{docIcon(doc)}</span>
@@ -1845,19 +2408,19 @@ export default function OrgDossierPage() {
       {tab === 'notes' && (
         <div className="space-y-3">
           {/* Add note */}
-          <div className="bg-white border border-gray-200 rounded-xl p-3">
+          <div className="card p-3">
             <textarea
               value={noteText}
               onChange={e => setNoteText(e.target.value)}
-              placeholder={t('dossier.add_note')}
+              placeholder={`${t('dossier.add_note')} — tapez @nom pour mentionner un collègue`}
               rows={2}
-              className="w-full border border-gray-200 rounded-lg p-2.5 text-sm resize-none focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none"
+              className="input-field w-full p-2.5 text-sm resize-none"
             />
             <div className="flex justify-end mt-2">
               <button
                 onClick={addNote}
                 disabled={!noteText.trim()}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-50 transition-all"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium btn btn-accent hover:bg-purple-700 disabled:opacity-50 transition-all"
               >
                 <Send size={12} />
                 Envoyer
@@ -1870,7 +2433,7 @@ export default function OrgDossierPage() {
             const canModify = note.user_id === state.user?.id || isExpert;
             const editing = editingNoteId === note.id;
             return (
-              <div key={note.id} className="bg-white border border-gray-200 rounded-xl p-3">
+              <div key={note.id} className="card p-3">
                 <div className="flex items-center gap-2 mb-1">
                   <MessageSquare size={14} className="text-purple-500" />
                   <span className="text-xs font-semibold text-gray-700">{note.user_name}</span>
@@ -1904,7 +2467,7 @@ export default function OrgDossierPage() {
                       value={editNoteText}
                       onChange={e => setEditNoteText(e.target.value)}
                       rows={3}
-                      className="w-full border border-gray-200 rounded-lg p-2 text-sm resize-none focus:ring-2 focus:ring-purple-500 outline-none"
+                      className="input-field w-full p-2 text-sm resize-none"
                       data-testid="note-edit-textarea"
                     />
                     <div className="flex justify-end gap-1 mt-1">
@@ -1944,11 +2507,11 @@ export default function OrgDossierPage() {
       {tab === 'audit' && (
         <div>
           {auditLog.length === 0 ? (
-            <div className="bg-white rounded-xl border border-gray-200 p-8 text-center text-sm text-gray-400">
+            <div className="card p-8 text-center text-sm text-gray-400">
               Aucune entrée d'audit pour ce dossier.
             </div>
           ) : (
-            <div className="bg-white rounded-xl border border-gray-200 divide-y divide-gray-100 overflow-hidden" data-testid="audit-list">
+            <div className="card divide-y divide-gray-100 overflow-hidden" data-testid="audit-list">
               {auditLog.map(a => {
                 const summary = auditDetailsSummary(a.details);
                 return (
@@ -1972,10 +2535,222 @@ export default function OrgDossierPage() {
         </div>
       )}
 
+      {/* Modal validation : note facultative + temps passe par l'expert */}
+      {verifyTaskTarget && (
+        <div className="modal-overlay" data-testid="task-verify-modal">
+          <div className="bg-white rounded-xl shadow-modal animate-rise p-6 w-full max-w-md">
+            <h3 className="font-bold text-gray-800 mb-1">✅ Valider la vérification</h3>
+            <p className="text-xs text-gray-500 mb-3">
+              « {verifyTaskTarget.label} »
+              <br />
+              La tâche passera en <strong>Terminé</strong>. Le temps de vérification sera pointé et imputé à ce dossier.
+            </p>
+            <label className="block text-xs font-medium text-gray-600 mb-1">
+              Note de validation <span className="text-gray-400 font-normal">(facultative)</span>
+            </label>
+            <textarea
+              value={verifyNote}
+              onChange={e => setVerifyNote(e.target.value)}
+              rows={3}
+              autoFocus
+              maxLength={1000}
+              placeholder="Ce qui a été vérifié, remarques…"
+              className="input-field w-full p-2.5 text-sm resize-none"
+              data-testid="task-verify-note"
+            />
+            <label className="block text-xs font-medium text-gray-600 mb-1 mt-3">
+              Temps passé à vérifier (minutes)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={120}
+              step={1}
+              value={verifyMins}
+              onChange={e => setVerifyMins(e.target.value)}
+              className="input-field w-full p-2.5 text-sm"
+              data-testid="task-verify-mins"
+            />
+            <label className="block text-xs font-medium text-gray-600 mb-1 mt-3">
+              Comptable(s) présent(s) à la vérification <span className="text-gray-400 font-normal">(facultatif)</span>
+            </label>
+            <div className="max-h-32 overflow-y-auto border border-gray-200 rounded-lg p-2 space-y-1" data-testid="task-verify-comptables">
+              {comptables.filter(c => c.is_active).map(c => (
+                <label key={c.id} className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer hover:bg-gray-50 rounded px-1">
+                  <input
+                    type="checkbox"
+                    checked={verifyComptables.includes(c.id)}
+                    onChange={e => setVerifyComptables(prev => e.target.checked ? [...prev, c.id] : prev.filter(x => x !== c.id))}
+                  />
+                  {c.full_name}
+                </label>
+              ))}
+              {comptables.filter(c => c.is_active).length === 0 && <span className="text-xs text-gray-400">Aucun comptable actif</span>}
+            </div>
+            <p className="text-[10px] text-gray-400 mt-1">Le temps saisi sera pointé pour l'expert <strong>et</strong> pour chaque comptable coché (vérification faite ensemble).</p>
+            <div className="flex gap-2 justify-end mt-4">
+              <button onClick={() => setVerifyTaskTarget(null)} className="px-4 py-2 rounded-lg text-sm bg-gray-100 text-gray-600 hover:bg-gray-200">
+                Annuler
+              </button>
+              <button
+                onClick={submitVerify}
+                disabled={verifyBusy}
+                className="px-4 py-2 rounded-lg text-sm font-medium bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                data-testid="task-verify-submit"
+              >
+                {verifyBusy ? 'Validation…' : 'Valider'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Retour en correction (expert OU comptable proprietaire) : motif obligatoire */}
+      {returnTaskTarget && (
+        <div className="modal-overlay" data-testid="task-return-modal">
+          <div className="bg-white rounded-xl shadow-modal animate-rise p-6 w-full max-w-md">
+            <h3 className="font-bold text-gray-800 mb-1">↩ Reprendre en correction</h3>
+            <p className="text-xs text-gray-500 mb-3">
+              « {returnTaskTarget.label} »
+              <br />
+              La tâche repasse en <strong>En cours</strong>. Indiquez ce qui doit être corrigé.
+            </p>
+            <label className="block text-xs font-medium text-gray-600 mb-1">
+              Motif <span className="text-red-500">*</span> <span className="text-gray-400 font-normal">(3 caractères minimum)</span>
+            </label>
+            <textarea
+              value={returnReason}
+              onChange={e => setReturnReason(e.target.value)}
+              rows={3}
+              autoFocus
+              maxLength={1000}
+              placeholder="Ce qui doit être corrigé…"
+              className="input-field w-full p-2.5 text-sm resize-none"
+              data-testid="task-return-reason"
+            />
+            <div className="flex gap-2 justify-end mt-4">
+              <button onClick={() => setReturnTaskTarget(null)} className="px-4 py-2 rounded-lg text-sm bg-gray-100 text-gray-600 hover:bg-gray-200">
+                Annuler
+              </button>
+              <button
+                onClick={submitReturn}
+                disabled={returnBusy}
+                className="px-4 py-2 rounded-lg text-sm font-medium bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50"
+                data-testid="task-return-submit"
+              >
+                {returnBusy ? 'Envoi…' : 'Renvoyer'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* e7tifel : vidéo de célébration — tâche terminée dans les temps (ou vidéo du retard après motif) */}
+      {showE7tifel && <E7tifel late={e7tifelLate} onClose={() => setShowE7tifel(false)} />}
+
+      {/* Motif du retard : tâche terminée APRÈS la norme (obligatoire) */}
+      {lateTaskTarget && (
+        <div className="modal-overlay" data-testid="task-late-modal">
+          <div className="bg-white rounded-xl shadow-modal animate-rise p-6 w-full max-w-md">
+            <h3 className="font-bold text-gray-800 mb-1">🕐 Terminé après la norme</h3>
+            <p className="text-xs text-gray-500 mb-3">
+              « {lateTaskTarget.label} » — temps normé
+              {lateTaskTarget.effective_norm_seconds ? ` : ${formatTime(lateTaskTarget.effective_norm_seconds)}` : ''}
+              , temps passé : {formatTime(liveTaskSeconds(lateTaskTarget))}.
+              <br />
+              Indiquez le <strong>motif du retard</strong> avant de terminer.
+            </p>
+            <label className="block text-xs font-medium text-gray-600 mb-1">
+              Motif du retard <span className="text-red-500">*</span>
+            </label>
+            <textarea
+              value={lateTaskReason}
+              onChange={e => setLateTaskReason(e.target.value)}
+              rows={3}
+              autoFocus
+              maxLength={500}
+              placeholder="Ex. : pièces reçues en retard du client, interruption, cas exceptionnel…"
+              className="input-field w-full p-2.5 text-sm"
+              data-testid="task-late-reason"
+            />
+            <div className="flex gap-2 justify-end mt-4">
+              <button onClick={() => { setLateTaskTarget(null); setLateTaskReason(''); }} className="px-4 py-2 rounded-lg text-sm bg-gray-100 text-gray-600 hover:bg-gray-200">
+                Annuler
+              </button>
+              <button
+                onClick={confirmLate}
+                disabled={lateTaskBusy || !lateTaskReason.trim()}
+                className="px-4 py-2 rounded-lg text-sm font-medium bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                data-testid="task-late-submit"
+              >
+                {lateTaskBusy ? 'Envoi…' : 'Terminer'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edition d'un pointage (temps pointé) */}
+      {editTimeEntry && (
+        <div className="modal-overlay" data-testid="time-entry-edit-modal">
+          <div className="bg-white rounded-xl shadow-modal animate-rise p-6 w-full max-w-md">
+            <h3 className="font-bold text-gray-800 mb-1">Modifier le pointage</h3>
+            <p className="text-xs text-gray-500 mb-3">{editTimeEntry.task_label || 'Tâche'} — {editTimeEntry.user_name}</p>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Durée (minutes)</label>
+            <input type="number" min={0} value={editTimeMins} onChange={e => setEditTimeMins(e.target.value)} className="input-field w-full p-2.5 text-sm mb-3" data-testid="time-entry-mins" />
+            <label className="block text-xs font-medium text-gray-600 mb-1">Note</label>
+            <textarea value={editTimeNote} onChange={e => setEditTimeNote(e.target.value)} rows={2} maxLength={500} className="input-field w-full p-2.5 text-sm" data-testid="time-entry-note" />
+            <div className="flex gap-2 justify-end mt-4">
+              <button onClick={() => setEditTimeEntry(null)} className="px-4 py-2 rounded-lg text-sm bg-gray-100 text-gray-600 hover:bg-gray-200">Annuler</button>
+              <button onClick={submitEditTime} disabled={editTimeBusy} className="px-4 py-2 rounded-lg text-sm font-medium bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50" data-testid="time-entry-submit">
+                {editTimeBusy ? 'Envoi…' : 'Enregistrer'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Chrono actif : barre flottante pour revenir a la tache chronometree */}
+      {(() => {
+        const myRunning = (dossier?.running_timers || []).find(r => r.user_id === state.user?.id);
+        if (!myRunning) return null;
+        const task = dossier?.tasks?.find(t => t.id === myRunning.task_id);
+        if (!task) return null;
+        return (
+          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2.5 bg-emerald-600 text-white rounded-full shadow-lg" data-testid="floating-timer">
+            <span className="text-xs font-semibold">⏱ {task.label}</span>
+            <span className="text-xs font-mono font-bold">{formatTime(getMyLiveElapsed(myRunning.started_at))}</span>
+            {myTimerAtLimit(myRunning.started_at) && (
+              <span className="text-[10px] font-semibold bg-rose-500 px-2 py-0.5 rounded-full" data-testid="floating-timer-limit">plafond atteint</span>
+            )}
+            <button
+              onClick={() => {
+                if (task.month != null) setMonthFilter(task.month); else setMonthFilter('tous');
+                setExpandedTask(task.id);
+                const go = () => { const el = document.getElementById('task-' + task.id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+                setTimeout(go, 50);
+                setTimeout(go, 250);
+              }}
+              className="text-xs font-semibold bg-white/20 hover:bg-white/30 px-2.5 py-1 rounded-full"
+              data-testid="floating-timer-goto"
+            >
+              → Voir la tâche
+            </button>
+            <button
+              onClick={() => stopTimer(task.id)}
+              className="text-xs font-semibold bg-white/20 hover:bg-white/30 px-2.5 py-1 rounded-full"
+              data-testid="floating-timer-stop"
+            >
+              ⏹ Arrêter
+            </button>
+          </div>
+        );
+      })()}
+
       {/* Close Modal */}
       {showCloseModal && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-2xl p-6 w-full max-w-md">
+        <div className="modal-overlay">
+          <div className="bg-white rounded-xl shadow-modal animate-rise p-6 w-full max-w-md">
             <h3 className="font-bold text-gray-800 mb-3">
               {dossier.can_close ? t('dossier.close') : 'Clôture forcée'}
             </h3>
@@ -1994,7 +2769,7 @@ export default function OrgDossierPage() {
                   value={closeJustification}
                   onChange={e => setCloseJustification(e.target.value)}
                   rows={3}
-                  className="w-full border border-gray-200 rounded-lg p-2.5 text-sm resize-none focus:ring-2 focus:ring-purple-500 outline-none"
+                  className="input-field w-full p-2.5 text-sm resize-none"
                   placeholder="Expliquez la raison de la clôture..."
                 />
               </div>
@@ -2006,7 +2781,7 @@ export default function OrgDossierPage() {
               <button
                 onClick={() => closeDossier(!dossier.can_close)}
                 disabled={!dossier.can_close && !closeJustification.trim()}
-                className="px-4 py-2 rounded-lg text-sm font-medium bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                className="px-4 py-2 rounded-lg text-sm font-medium btn btn-emerald hover:bg-emerald-700 disabled:opacity-50"
               >
                 Confirmer
               </button>
@@ -2017,15 +2792,15 @@ export default function OrgDossierPage() {
 
       {/* New Dossier Modal */}
       {showNewDossierModal && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-2xl p-6 w-full max-w-sm">
+        <div className="modal-overlay">
+          <div className="bg-white rounded-xl shadow-modal animate-rise p-6 w-full max-w-sm">
             <h3 className="font-bold text-gray-800 mb-3">{t('dossier.open_next')}</h3>
             <label className="block text-xs font-semibold text-gray-700 mb-1">Exercice</label>
             <input
               type="number"
               value={newExercice}
               onChange={e => setNewExercice(parseInt(e.target.value) || new Date().getFullYear())}
-              className="w-full border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+              className="input-field w-full p-2.5 text-sm"
             />
             <label className="block text-xs font-semibold text-gray-700 mb-1 mt-3">
               Comptable <span className="text-red-500">*</span>
@@ -2033,7 +2808,7 @@ export default function OrgDossierPage() {
             <select
               value={newDossierComp}
               onChange={e => setNewDossierComp(e.target.value)}
-              className="w-full border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-purple-500 outline-none bg-white"
+              className="input-field w-full p-2.5 text-sm"
             >
               <option value="">— Sélectionner un comptable —</option>
               {comptables.filter(c => c.is_active).map(c => (
@@ -2044,7 +2819,7 @@ export default function OrgDossierPage() {
               <button onClick={() => setShowNewDossierModal(false)} className="px-4 py-2 rounded-lg text-sm bg-gray-100 text-gray-600">
                 Annuler
               </button>
-              <button onClick={openNextExercice} className="px-4 py-2 rounded-lg text-sm font-medium bg-purple-600 text-white hover:bg-purple-700">
+              <button onClick={openNextExercice} className="px-4 py-2 rounded-lg text-sm font-medium btn btn-accent hover:bg-purple-700">
                 Créer
               </button>
             </div>
@@ -2054,8 +2829,8 @@ export default function OrgDossierPage() {
 
       {/* Modal: Dupliquer la checklist vers un autre exercice */}
       {showDup && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-2xl p-6 w-full max-w-sm">
+        <div className="modal-overlay">
+          <div className="bg-white rounded-xl shadow-modal animate-rise p-6 w-full max-w-sm">
             <h3 className="font-bold text-gray-800 mb-1">📋 Dupliquer la checklist</h3>
             <p className="text-xs text-gray-500 mb-3">
               Copie toutes les tâches (statuts remis à zéro) et les pièces attendues (non reçues) vers l'exercice choisi pour ce client.
@@ -2065,17 +2840,22 @@ export default function OrgDossierPage() {
               type="number"
               value={dupYear}
               onChange={e => setDupYear(parseInt(e.target.value) || dossier.exercice + 1)}
-              className="w-full border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+              className="input-field w-full p-2.5 text-sm"
               data-testid="dup-year"
             />
+            {!isExpert && (
+              <p className="text-[10px] text-amber-600 font-medium mt-1" data-testid="dup-hint-past">
+                Comptable : vers un exercice passé uniquement (ex. {dossier.exercice - 1}).
+              </p>
+            )}
             <div className="flex gap-2 justify-end mt-4">
               <button onClick={() => setShowDup(false)} className="px-4 py-2 rounded-lg text-sm bg-gray-100 text-gray-600">
                 Annuler
               </button>
               <button
                 onClick={runDuplicate}
-                disabled={dupBusy || dupYear === dossier.exercice}
-                className="px-4 py-2 rounded-lg text-sm font-medium bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-50"
+                disabled={dupBusy || dupYear === dossier.exercice || (!isExpert && dupYear >= new Date().getFullYear())}
+                className="px-4 py-2 rounded-lg text-sm font-medium btn btn-accent hover:bg-purple-700 disabled:opacity-50"
                 data-testid="dup-submit"
               >
                 {dupBusy ? 'Copie...' : 'Dupliquer'}
@@ -2087,8 +2867,8 @@ export default function OrgDossierPage() {
 
       {/* Modal: Transférer le client a un autre comptable */}
       {showTransfer && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-2xl p-6 w-full max-w-sm">
+        <div className="modal-overlay">
+          <div className="bg-white rounded-xl shadow-modal animate-rise p-6 w-full max-w-sm">
             <h3 className="font-bold text-gray-800 mb-1">🔀 Transférer le dossier</h3>
             <p className="text-xs text-gray-500 mb-3">
               <strong>{dossier.client_name} ({dossier.exercice})</strong> passe au comptable choisi. Les autres dossiers du client restent inchangés.
@@ -2097,7 +2877,7 @@ export default function OrgDossierPage() {
             <select
               value={transferComp}
               onChange={e => setTransferComp(e.target.value)}
-              className="w-full border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-purple-500 outline-none bg-white"
+              className="input-field w-full p-2.5 text-sm"
               data-testid="transfer-comp"
             >
               <option value="">— Suivre le comptable du client ({dossier.client_comptable_id ? comptables.find(c => c.id === dossier.client_comptable_id)?.full_name || 'client' : 'aucun'}) —</option>

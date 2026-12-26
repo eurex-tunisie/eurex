@@ -38,7 +38,7 @@ export default function BaudExport() {
   return (
     <div className="space-y-4 mt-4">
       <h2 className="text-xl font-semibold">Export Sage GA</h2>
-      <div className="bg-white border rounded-lg p-4 flex gap-3 items-end">
+      <div className="card p-4 flex gap-3 items-end">
         <div>
           <label className="text-xs text-gray-500">Societe</label>
           <select value={societeId} onChange={e => { setSocieteId(e.target.value); setDossierId(''); setExports([]); }}
@@ -49,14 +49,14 @@ export default function BaudExport() {
         </div>
         <div>
           <label className="text-xs text-gray-500">Dossier</label>
-          <select value={dossierId} onChange={e => setDossierId(e.target.value)} className="w-full border rounded px-3 py-2 text-sm mt-1">
+          <select value={dossierId} onChange={e => setDossierId(e.target.value)} className="input-field text-sm mt-1">
             <option value="">— Choisir —</option>
             {dossiers.map((d: any) => <option key={d.id} value={d.id}>{String(d.mois).padStart(2, '0')}/{d.annee}</option>)}
           </select>
         </div>
         {dossierId && (
           <button onClick={generate} disabled={generating}
-            className="px-4 py-2 bg-purple-600 text-white rounded text-sm hover:bg-purple-700 disabled:opacity-50">
+            className="px-4 py-2 btn btn-accent rounded text-sm hover:bg-purple-700 disabled:opacity-50">
             {generating ? 'Generation...' : 'Generer fichiers Sage GA'}
           </button>
         )}
@@ -64,7 +64,7 @@ export default function BaudExport() {
       {msg && <p className={`text-sm ${msg.includes('Erreur') ? 'text-red-600' : 'text-green-700'}`}>{msg}</p>}
 
       {exports.length > 0 && (
-        <div className="bg-white border rounded-lg p-4">
+        <div className="card p-4">
           <h3 className="font-medium text-sm mb-3">Fichiers generes</h3>
           <div className="space-y-2">
             {exports.map((exp: any) => (

@@ -19,18 +19,34 @@ export default function OrgComptableDetail() {
   const { state } = useOrgAuth();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('overview');
 
   useEffect(() => {
     if (!id) return;
     setLoading(true);
-    orgApi.getComptableDetail(id).then(setData).catch(console.error).finally(() => setLoading(false));
+    setError(null);
+    orgApi.getComptableDetail(id).then(setData).catch((e: any) => {
+      console.error(e);
+      setError(e?.message || 'Erreur inconnue');
+    }).finally(() => setLoading(false));
   }, [id]);
 
   if (loading) return <div className="text-center py-12 text-gray-400">Chargement...</div>;
-  if (!data) return <div className="text-center py-12 text-gray-400">Comptable non trouvé</div>;
+  if (!data) return (
+    <div className="text-center py-12 text-gray-500 space-y-1">
+      <div className="font-semibold">Comptable non trouvé</div>
+      {error && <div className="text-xs text-red-600">Motif : {error}</div>}
+      <div className="text-[11px] text-gray-400">id : {id}</div>
+    </div>
+  );
 
-  const { comptable: c, dossiers, recent_tasks, recent_notes, time_entries, time_by_dossier, total_time_seconds, audit_log, active_timer, kpis } = data;
+  const { comptable: c, dossiers, recent_tasks, recent_notes, time_entries, time_by_dossier, total_time_seconds, internal_time_seconds, total_with_internal_seconds, audit_log, active_timer, kpis } = data;
+  const hourlyCostCents = c.hourly_cost_cents == null ? null : Number(c.hourly_cost_cents);
+  // Heures personnelles = pointages dossiers + temps interne (reunions, informatique...)
+  const internalSeconds = Number(internal_time_seconds) || 0;
+  const personalSeconds = Number(total_with_internal_seconds ?? total_time_seconds) || 0;
+  const personnelCostCents = hourlyCostCents == null ? null : Math.round(hourlyCostCents * personalSeconds / 3600);
 
   const formatTime = (s: number) => {
     const h = Math.floor(s / 3600);
@@ -128,11 +144,15 @@ export default function OrgComptableDetail() {
 
       {/* Active timer alert */}
       {active_timer && (
-        <div className="bg-red-50 border border-red-200 rounded-xl p-3 flex items-center gap-3">
+        <div className="bg-red-50 border border-red-200 rounded-xl p-3 flex items-center gap-3 cursor-pointer hover:bg-red-100 transition-colors"
+          onClick={() => { if (active_timer.dossier_id) navigate(`/cabinet/dossier/${active_timer.dossier_id}?task=${active_timer.task_id || ''}`); }}
+          title="Ouvrir la tâche chronométrée"
+        >
           <Timer size={16} className="text-red-500 animate-pulse" />
           <span className="text-sm text-red-700">
             ⏱ Chrono actif : <strong>{active_timer.task_label}</strong> — en cours depuis {formatTime(Math.floor((Date.now() - new Date(active_timer.started_at + 'Z').getTime()) / 1000))}
           </span>
+          <span className="ml-auto text-xs font-semibold text-red-600">Ouvrir →</span>
         </div>
       )}
 
@@ -144,7 +164,7 @@ export default function OrgComptableDetail() {
           { label: 'Avancement', value: `${kpis.avg_progress}%`, color: 'emerald' },
           { label: 'Tâches faites', value: kpis.tasks_done, color: 'purple' },
           { label: 'Notes', value: kpis.total_notes, color: 'orange' },
-          { label: 'Temps total', value: formatTime(total_time_seconds), color: 'gray' },
+          { label: 'Temps total', value: formatTime(personalSeconds), color: 'gray' },
         ].map((kpi, i) => {
           const bgMap: Record<string, string> = { blue: 'bg-blue-50 border-blue-200', red: 'bg-red-50 border-red-200', emerald: 'bg-emerald-50 border-emerald-200', purple: 'bg-purple-50 border-purple-200', orange: 'bg-orange-50 border-orange-200', gray: 'bg-gray-50 border-gray-200' };
           const valMap: Record<string, string> = { blue: 'text-blue-700', red: 'text-red-700', emerald: 'text-emerald-700', purple: 'text-purple-700', orange: 'text-orange-700', gray: 'text-gray-700' };
@@ -180,7 +200,7 @@ export default function OrgComptableDetail() {
       {tab === 'overview' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Dossiers summary */}
-          <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-3">
+          <div className="card p-4 space-y-3">
             <h3 className="text-sm font-semibold text-gray-700">{t('comp.all_dossiers')}</h3>
             {dossiers.length === 0 && <p className="text-xs text-gray-400">Aucun dossier assigné</p>}
             {dossiers.map((d: any) => (
@@ -188,7 +208,7 @@ export default function OrgComptableDetail() {
                 <ProgressDonut fait={d.task_stats.fait} enCours={d.task_stats.en_cours} bloqueClient={d.task_stats.bloque_client} size={104} />
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-gray-800 truncate">{d.client_name}</p>
-                  <p className="text-[11px] text-gray-400">Exercice {d.exercice} • {d.progress}%</p>
+                  <p className="text-[11px] text-gray-400">Exercice {d.exercice} • {d.progress == null ? '—' : `${d.progress}%`}</p>
                 </div>
                 {d.status === 'cloture' && (
                   <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-gray-100 text-gray-500">
@@ -200,8 +220,9 @@ export default function OrgComptableDetail() {
           </div>
 
           {/* Time summary */}
-          <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-3">
+          <div className="card p-4 space-y-3">
             <h3 className="text-sm font-semibold text-gray-700">{t('comp.time_by_dossier')}</h3>
+            <p className="text-xs text-gray-500" data-testid="comptable-hourly-cost">Coût horaire : {hourlyCostCents == null ? 'non renseigné' : `${(hourlyCostCents / 100).toFixed(2)} DT/h`} · Coût temps pointé : {personnelCostCents == null ? '—' : `${(personnelCostCents / 100).toFixed(2)} DT`}</p>
             {time_by_dossier.length === 0 && <p className="text-xs text-gray-400">Aucun temps enregistré</p>}
             {time_by_dossier.map((td: any, i: number) => {
               const sumDossiers = time_by_dossier.reduce((s: number, x: any) => s + (x.seconds || 0), 0);
@@ -221,7 +242,7 @@ export default function OrgComptableDetail() {
           </div>
 
           {/* Recent tasks */}
-          <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-2">
+          <div className="card p-4 space-y-2">
             <h3 className="text-sm font-semibold text-gray-700">{t('comp.recent_tasks')} (5 dernières)</h3>
             {recent_tasks.slice(0, 5).map((task: any) => {
               const Icon = STATUS_ICONS[task.status] || Circle;
@@ -239,7 +260,7 @@ export default function OrgComptableDetail() {
           </div>
 
           {/* Recent notes */}
-          <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-2">
+          <div className="card p-4 space-y-2">
             <h3 className="text-sm font-semibold text-gray-700">{t('comp.recent_notes')} (5 dernières)</h3>
             {recent_notes.slice(0, 5).map((note: any) => (
               <div key={note.id} className="p-2 bg-gray-50 rounded-lg">
@@ -256,7 +277,7 @@ export default function OrgComptableDetail() {
         <div className="space-y-2">
           {dossiers.length === 0 && <p className="text-center text-gray-400 py-8">Aucun dossier assigné</p>}
           {dossiers.map((d: any) => (
-            <div key={d.id} className="bg-white border border-gray-200 rounded-xl p-4 flex items-center gap-4 cursor-pointer hover:bg-gray-50 transition-colors" onClick={() => navigate(`/cabinet/dossier/${d.id}`)}>
+            <div key={d.id} className="card p-4 flex items-center gap-4 cursor-pointer hover:bg-gray-50 transition-colors" onClick={() => navigate(`/cabinet/dossier/${d.id}`)}>
                 <ProgressDonut fait={d.task_stats.fait} enCours={d.task_stats.en_cours} bloqueClient={d.task_stats.bloque_client} size={80} />
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-bold text-gray-800">{d.client_name}</p>
@@ -267,7 +288,7 @@ export default function OrgComptableDetail() {
                   {d.total_time_seconds > 0 && <span className="font-mono">⏱ {formatTime(d.total_time_seconds)}</span>}
                 </div>
               </div>
-              <span className="text-lg font-bold text-gray-700">{d.progress}%</span>
+              <span className="text-lg font-bold text-gray-700">{d.progress == null ? '—' : `${d.progress}%`}</span>
             </div>
           ))}
         </div>
@@ -280,7 +301,7 @@ export default function OrgComptableDetail() {
           {recent_tasks.map((task: any) => {
             const Icon = STATUS_ICONS[task.status] || Circle;
             return (
-              <div key={task.id} className="bg-white border border-gray-200 rounded-xl p-3 flex items-center gap-3 cursor-pointer hover:bg-gray-50" onClick={() => navigate(`/cabinet/dossier/${task.dossier_id}`)}>
+              <div key={task.id} className="card p-3 flex items-center gap-3 cursor-pointer hover:bg-gray-50" onClick={() => navigate(`/cabinet/dossier/${task.dossier_id}`)}>
                 <Icon size={18} className={STATUS_COLORS[task.status]?.split(' ')[0]} />
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-gray-800">
@@ -307,7 +328,7 @@ export default function OrgComptableDetail() {
         <div className="space-y-2">
           {recent_notes.length === 0 && <p className="text-center text-gray-400 py-8">Aucune note rédigée</p>}
           {recent_notes.map((note: any) => (
-            <div key={note.id} className="bg-white border border-gray-200 rounded-xl p-3">
+            <div key={note.id} className="card p-3">
               <p className="text-sm text-gray-700">{note.content}</p>
               <div className="flex items-center justify-between mt-2">
                 <span className="text-[11px] text-gray-400">{note.client_name} (ex. {note.exercice})</span>
@@ -322,10 +343,10 @@ export default function OrgComptableDetail() {
       {tab === 'time' && (
         <div className="space-y-2">
           {/* Heures du comptable : jours / mois / annee (norme 8h30, solde net) */}
-          <MesHeures userId={id} title={`Heures de ${c.full_name}`} />
+          <MesHeures userId={id} title={`Heures de ${c.full_name}`} userRole={state.user?.role} />
           {time_entries.length === 0 && <p className="text-center text-gray-400 py-8">Aucune entrée temps</p>}
           {time_entries.map((te: any) => (
-            <div key={te.id} className="bg-white border border-gray-200 rounded-xl p-3 flex items-center gap-3">
+            <div key={te.id} className="card p-3 flex items-center gap-3">
               <Timer size={16} className={te.stopped_at ? 'text-gray-400' : 'text-red-500 animate-pulse'} />
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-gray-800">{te.task_label}</p>
@@ -340,8 +361,12 @@ export default function OrgComptableDetail() {
               <span className="text-[10px] text-gray-400">{formatDateTime(te.started_at)}</span>
             </div>
           ))}
-          <div className="bg-purple-50 border border-purple-200 rounded-xl p-3 text-center">
-            <span className="text-sm font-semibold text-purple-700">Temps total : {formatTime(total_time_seconds)}</span>
+          <div className="bg-purple-50 border border-purple-200 rounded-xl p-3 text-center space-y-0.5">
+            <div className="text-sm font-semibold text-purple-700">Temps total : {formatTime(personalSeconds)}</div>
+            <div className="text-[11px] text-purple-600">
+              Pointages dossiers {formatTime(Number(total_time_seconds) || 0)}
+              {internalSeconds > 0 && <> · Temps interne {formatTime(internalSeconds)}</>}
+            </div>
           </div>
         </div>
       )}
@@ -366,7 +391,7 @@ export default function OrgComptableDetail() {
             let details: any;
             try { details = JSON.parse(log.details || '{}'); } catch { details = {}; }
             return (
-              <div key={log.id} className="bg-white border border-gray-200 rounded-xl p-3 flex items-start gap-3">
+              <div key={log.id} className="card p-3 flex items-start gap-3">
                 <div className="text-lg mt-0.5">{(actionLabels[log.action] || log.action).split(' ')[0]}</div>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm text-gray-700">{(actionLabels[log.action] || log.action).split(' ').slice(1).join(' ')}</p>

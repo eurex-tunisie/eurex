@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { orgApi } from '../lib/orgApi';
+import { playNotify } from '../lib/sound';
 
 type Item = {
   id: string;
@@ -27,14 +28,42 @@ export default function OrgNotifications() {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const boxRef = useRef<HTMLDivElement>(null);
+  const prevUnread = useRef(0);
 
   const load = () => {
     orgApi.getNotifications()
-      .then(r => { setItems(r.notifications || []); setUnread(r.unread || 0); })
+      .then(r => {
+        const n = r.unread || 0;
+        if (n > prevUnread.current) {
+          playNotify();
+          // Notification systeme sur le PC (si autorisee).
+          fireBrowserNotify(r.notifications || []);
+        }
+        prevUnread.current = n;
+        setItems(r.notifications || []);
+        setUnread(n);
+      })
       .catch(() => {});
   };
 
+  const fireBrowserNotify = (list: Item[]) => {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    const unreadItems = list.filter(i => !i.read).slice(0, 3);
+    for (const it of unreadItems) {
+      try {
+        const n = new Notification('🔔 EUREX', { body: `${it.message}\n👉 Clique pour ouvrir le dossier`, tag: `eurex-notif-${it.id}` });
+        n.onclick = () => { try { window.focus(); } catch { /* ignore */ } n.close(); if (it.dossier_id) navigate(`/cabinet/dossier/${it.dossier_id}`); };
+        setTimeout(() => { try { n.close(); } catch { /* ignore */ } }, 10000);
+      } catch { /* ignore */ }
+    }
+  };
+
   useEffect(() => {
+    // Demande la permission notification une fois (pour que les alertes
+    // apparaissent sur le PC, pas seulement dans l'app).
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => { /* ignore */ });
+    }
     load();
     const iv = setInterval(() => { if (!document.hidden) load(); }, 120000);
     return () => clearInterval(iv);
@@ -90,7 +119,7 @@ export default function OrgNotifications() {
       {open && (
         <div
           data-testid="notif-list"
-          className="absolute right-0 z-50 mt-1 w-80 max-h-96 bg-white border border-gray-200 rounded-xl shadow-xl overflow-hidden flex flex-col"
+          className="absolute right-0 z-50 mt-1 w-80 max-h-96 card shadow-xl overflow-hidden flex flex-col"
         >
           <div className="flex items-center justify-between px-3 py-2 border-b border-gray-100 bg-gray-50">
             <span className="text-xs font-bold uppercase tracking-wider text-gray-500">Notifications</span>

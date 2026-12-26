@@ -23,18 +23,21 @@ export const api = {
   getPieces: (did: string) => req<any[]>(`/dossiers/${did}/pieces`),
   getEcritures: (did: string, journal?: string) => req<any[]>(`/dossiers/${did}/ecritures${journal ? '?journal=' + encodeURIComponent(journal) : ''}`),
   addEcriture: (did: string, d: any) => req<any>(`/dossiers/${did}/ecritures`, { method: 'POST', body: JSON.stringify(d) }),
+  importEcritures: (did: string, journal_code: string, rows: any[], mode: 'replace' | 'append' = 'replace') => req<any>(`/dossiers/${did}/ecritures/import`, { method: 'POST', body: JSON.stringify({ journal_code, rows, mode }) }),
   deleteEcriture: (eid: string) => req<any>(`/ecritures/${eid}`, { method: 'DELETE' }),
   deleteAllEcritures: (did: string, journal?: string) => req<any>(`/dossiers/${did}/ecritures${journal ? '?journal=' + encodeURIComponent(journal) : ''}`, { method: 'DELETE' }),
   exportCSV: (did: string, journal?: string) => req<string>(`/dossiers/${did}/export${journal ? '?journal=' + encodeURIComponent(journal) : ''}`),
-  getFactures: (did: string) => req<any[]>(`/dossiers/${did}/factures`),
+  getFactures: (did: string, journal?: string) => req<any[]>(`/dossiers/${did}/factures${journal ? '?journal=' + encodeURIComponent(journal) : ''}`),
   addFacture: (did: string, d: any) => req<any>(`/dossiers/${did}/factures`, { method: 'POST', body: JSON.stringify(d) }),
+  updateFacture: (fid: string, d: any) => req<any>(`/factures/${fid}`, { method: 'PATCH', body: JSON.stringify(d) }),
   deleteFacture: (fid: string) => req<any>(`/factures/${fid}`, { method: 'DELETE' }),
-  deleteAllFactures: (did: string) => req<any>(`/dossiers/${did}/factures`, { method: 'DELETE' }),
-  getExcluded: (did: string) => req<any[]>(`/dossiers/${did}/excluded`),
+  deleteAllFactures: (did: string, journal?: string) => req<any>(`/dossiers/${did}/factures${journal ? '?journal=' + encodeURIComponent(journal) : ''}`, { method: 'DELETE' }),
+  getExcluded: (did: string, journal?: string) => req<any[]>(`/dossiers/${did}/excluded${journal ? '?journal=' + encodeURIComponent(journal) : ''}`),
   generateVTJC: (did: string, journal: 'VT J.C' | 'VT C' = 'VT J.C') => req<any>(`/dossiers/${did}/generate-vtjc`, { method: 'POST', body: JSON.stringify({ journal }) }),
-  getRapport: (did: string) => req<any[]>(`/dossiers/${did}/rapport`),
-  deleteRapport: (did: string) => req<any>(`/dossiers/${did}/rapport`, { method: 'DELETE' }),
-  uploadRapport: (did: string, rows: any[]) => req<any>(`/dossiers/${did}/rapport`, { method: 'POST', body: JSON.stringify({ rows }) }),
+  generateCasse: (did: string) => req<any>(`/dossiers/${did}/generate-casse`, { method: 'POST' }),
+  getRapport: (did: string, journal?: string) => req<any[]>(`/dossiers/${did}/rapport${journal ? '?journal=' + encodeURIComponent(journal) : ''}`),
+  deleteRapport: (did: string, journal?: string) => req<any>(`/dossiers/${did}/rapport${journal ? '?journal=' + encodeURIComponent(journal) : ''}`, { method: 'DELETE' }),
+  uploadRapport: (did: string, rows: any[], journal?: string) => req<any>(`/dossiers/${did}/rapport`, { method: 'POST', body: JSON.stringify({ rows, journal }) }),
 
   // Client-side PDF processing: send extracted text to Worker
   processVTC: (did: string, text: string) => req<any>(`/dossiers/${did}/process-vtc`, { method: 'POST', body: JSON.stringify({ text }) }),
@@ -101,9 +104,20 @@ export const api = {
     cleanup: (did: string) => req<any>(`/scan/dossiers/${did}/cleanup`, { method: 'POST', body: '{}' }),
     verifyAI: (did: string) => req<any>(`/scan/dossiers/${did}/verify-ai`, { method: 'POST', body: '{}' }),
     fixTVA: (did: string) => req<any>(`/scan/dossiers/${did}/fix-tva`, { method: 'POST', body: '{}' }),
+    // Rattachement des PDF aux factures : le numero FAC/AVR du nom de fichier
+    // est matche sur factures_scan.numero, le chemin complet stocke dans pdf_path.
+    linkPdfs: (did: string, paths: string[]) =>
+      req<{ linked: number; details: { numero: string; pdf_path: string }[]; missing: string[]; unparsed: string[] }>(
+        `/scan/dossiers/${did}/link-pdfs`, { method: 'POST', body: JSON.stringify({ paths }) }),
   },
   ef: {
     verify: (data: any, signal?: AbortSignal) => req<any>('/ef/verify', { method: 'POST', body: JSON.stringify(data), signal }),
     tabAmt: (data: any, signal?: AbortSignal) => req<any>('/ef/tab-amt', { method: 'POST', body: JSON.stringify(data), signal }),
   },
+  // Mascotte interactive : conversation avec l'assistant EUREX (Workers AI)
+  mascotChat: (message: string, history: { role: 'user' | 'assistant'; content: string }[] = []) =>
+    req<{ ok: boolean; reply: string }>('/mascot/chat', {
+      method: 'POST',
+      body: JSON.stringify({ message, history }),
+    }),
 };

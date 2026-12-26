@@ -25,10 +25,11 @@ export default function OrgPlanning() {
   const [m, setM] = useState(now.getUTCMonth());
   const [feed, setFeed] = useState<OrgAlertFeed | null>(null);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
   useEffect(() => {
-    orgApi.getAlerts().then(setFeed).catch(e => setError(e.message));
+    orgApi.getAlerts().then(setFeed).catch(e => setError(e.message)).finally(() => setLoading(false));
   }, []);
 
   const todayStr = `${now.getUTCFullYear()}-${pad2(now.getUTCMonth() + 1)}-${pad2(now.getUTCDate())}`;
@@ -91,6 +92,12 @@ export default function OrgPlanning() {
     if (e.dossierId) navigate(`/cabinet/dossier/${e.dossierId}`);
   };
 
+  if (loading) return (
+    <div className="flex items-center justify-center py-20" data-testid="planning-loading">
+      <span className="inline-block w-8 h-8 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" />
+    </div>
+  );
+
   return (
     <div className="space-y-4" data-testid="planning-page">
       <div className="flex items-center justify-between flex-wrap gap-3">
@@ -103,9 +110,9 @@ export default function OrgPlanning() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={() => shift(-1)} data-testid="planning-prev" className="px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 text-sm">◀</button>
-          <button onClick={goToday} data-testid="planning-today" className="px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 text-sm font-medium">Aujourd'hui</button>
-          <button onClick={() => shift(1)} data-testid="planning-next" className="px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 text-sm">▶</button>
+          <button onClick={() => shift(-1)} data-testid="planning-prev" className="btn btn-outline px-3 py-1.5 rounded-lg text-sm">◀</button>
+          <button onClick={goToday} data-testid="planning-today" className="btn btn-outline px-3 py-1.5 rounded-lg text-sm font-medium">Aujourd'hui</button>
+          <button onClick={() => shift(1)} data-testid="planning-next" className="btn btn-outline px-3 py-1.5 rounded-lg text-sm">▶</button>
         </div>
       </div>
 

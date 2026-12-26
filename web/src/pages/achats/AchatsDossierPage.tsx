@@ -380,9 +380,9 @@ export default function AchatsDossierPage() {
       {/* TAB: IMPORT */}
       {tab === 'import' && (
         <div className="space-y-4">
-          <div className="bg-white rounded-lg border p-4">
+          <div className="card p-4">
             <div className="flex items-center gap-3 flex-wrap">
-              <label className="bg-orange-600 text-white px-4 py-2 rounded text-sm hover:bg-orange-700 cursor-pointer flex items-center gap-1">
+              <label className="btn btn-orange px-4 py-2 rounded text-sm hover:bg-orange-700 cursor-pointer flex items-center gap-1">
                 <Upload size={15} />
                 {uploading ? 'Extraction...' : 'Importer PDF(s) / Image(s)'}
                 <input type="file" accept=".pdf,.png,.jpg,.jpeg,.tiff,.bmp" multiple className="hidden" onChange={e => e.target.files && handleUploadFiles(e.target.files)} />
@@ -409,9 +409,9 @@ export default function AchatsDossierPage() {
       {/* TAB: FACTURES */}
       {tab === 'factures' && (
         <div className="space-y-4">
-          <div className="bg-white rounded-lg border overflow-x-auto">
+          <div className="card overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-gray-50 text-gray-600">
+              <thead className="table-header">
                 <tr>
                   <th className="px-3 py-2 text-left">N°</th>
                   <th className="px-3 py-2 text-left">Date</th>
@@ -429,16 +429,16 @@ export default function AchatsDossierPage() {
               </thead>
               <tbody>
                 {factures.map(f => (
-                  <tr key={f.id} className="border-t hover:bg-gray-50">
-                    <td className="px-2 py-1"><input value={f.numero} onChange={e => updateFacture(f.id, 'numero', e.target.value)} className="w-24 text-xs border rounded px-1 py-0.5" /></td>
-                    <td className="px-2 py-1"><input type="date" value={f.date} onChange={e => updateFacture(f.id, 'date', e.target.value)} className="w-32 text-xs border rounded px-1 py-0.5" /></td>
-                    <td className="px-2 py-1"><input value={f.fournisseur} onChange={e => updateFacture(f.id, 'fournisseur', e.target.value)} className="w-32 text-xs border rounded px-1 py-0.5" /></td>
-                    <td className="px-2 py-1"><input value={f.description} onChange={e => updateFacture(f.id, 'description', e.target.value)} className="w-40 text-xs border rounded px-1 py-0.5" /></td>
-                    <td className="px-2 py-1"><input type="number" step="0.001" value={f.ht0} onChange={e => updateFacture(f.id, 'ht0', parseFloat(e.target.value) || 0)} className="w-20 text-xs border rounded px-1 py-0.5 text-right" /></td>
-                    <td className="px-2 py-1"><input type="number" step="0.001" value={f.ht19} onChange={e => updateFacture(f.id, 'ht19', parseFloat(e.target.value) || 0)} className="w-20 text-xs border rounded px-1 py-0.5 text-right" /></td>
-                    <td className="px-2 py-1"><input type="number" step="0.001" value={f.tva19} onChange={e => updateFacture(f.id, 'tva19', parseFloat(e.target.value) || 0)} className="w-20 text-xs border rounded px-1 py-0.5 text-right" /></td>
-                    <td className="px-2 py-1"><input type="number" step="0.001" value={f.timbre} onChange={e => updateFacture(f.id, 'timbre', parseFloat(e.target.value) || 0)} className="w-16 text-xs border rounded px-1 py-0.5 text-right" /></td>
-                    <td className="px-2 py-1"><input type="number" step="0.001" value={f.remise} onChange={e => updateFacture(f.id, 'remise', parseFloat(e.target.value) || 0)} className="w-16 text-xs border rounded px-1 py-0.5 text-right" /></td>
+                  <tr key={f.id} className="row-hover">
+                    <td className="px-2 py-1"><input value={f.numero} onChange={e => updateFacture(f.id, 'numero', e.target.value)} className="w-24 input-sm text-xs px-1 py-0.5" /></td>
+                    <td className="px-2 py-1"><input type="date" value={f.date} onChange={e => updateFacture(f.id, 'date', e.target.value)} className="w-32 input-sm text-xs px-1 py-0.5" /></td>
+                    <td className="px-2 py-1"><input value={f.fournisseur} onChange={e => updateFacture(f.id, 'fournisseur', e.target.value)} className="w-32 input-sm text-xs px-1 py-0.5" /></td>
+                    <td className="px-2 py-1"><input value={f.description} onChange={e => updateFacture(f.id, 'description', e.target.value)} className="w-40 input-sm text-xs px-1 py-0.5" /></td>
+                    <td className="px-2 py-1"><input type="number" step="0.001" value={f.ht0} onChange={e => updateFacture(f.id, 'ht0', parseFloat(e.target.value) || 0)} className="w-20 input-sm text-xs px-1 py-0.5 text-right" /></td>
+                    <td className="px-2 py-1"><input type="number" step="0.001" value={f.ht19} onChange={e => updateFacture(f.id, 'ht19', parseFloat(e.target.value) || 0)} className="w-20 input-sm text-xs px-1 py-0.5 text-right" /></td>
+                    <td className="px-2 py-1"><input type="number" step="0.001" value={f.tva19} onChange={e => updateFacture(f.id, 'tva19', parseFloat(e.target.value) || 0)} className="w-20 input-sm text-xs px-1 py-0.5 text-right" /></td>
+                    <td className="px-2 py-1"><input type="number" step="0.001" value={f.timbre} onChange={e => updateFacture(f.id, 'timbre', parseFloat(e.target.value) || 0)} className="w-16 input-sm text-xs px-1 py-0.5 text-right" /></td>
+                    <td className="px-2 py-1"><input type="number" step="0.001" value={f.remise} onChange={e => updateFacture(f.id, 'remise', parseFloat(e.target.value) || 0)} className="w-16 input-sm text-xs px-1 py-0.5 text-right" /></td>
                     <td className="px-2 py-1 font-mono text-xs font-semibold text-right">{f.ttc.toFixed(3)}</td>
                     <td className="px-2 py-1 text-center">
                       {f.is_handwritten ? <span className="text-amber-600 text-xs" title={f.raw_text}>OCR</span> : <span className="text-green-600 text-xs">TXT</span>}
@@ -456,7 +456,7 @@ export default function AchatsDossierPage() {
       {/* TAB: PLAN COMPTABLE */}
       {tab === 'plan' && (
         <div className="space-y-4">
-          <div className="bg-white rounded-lg border p-4">
+          <div className="card p-4">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div>
                 <h3 className="font-semibold text-gray-700 text-sm">Plan de ce dossier</h3>
@@ -468,7 +468,7 @@ export default function AchatsDossierPage() {
                   {plan && ` — ${getPlanSummary(plan).totalComptes} comptes / ${getPlanSummary(plan).totalFournisseurs} fournisseurs`}
                 </p>
               </div>
-              <label className="bg-orange-600 text-white px-3 py-1.5 rounded text-xs hover:bg-orange-700 cursor-pointer flex items-center gap-1">
+              <label className="btn btn-orange px-3 py-1.5 rounded text-xs hover:bg-orange-700 cursor-pointer flex items-center gap-1">
                 <RefreshCw size={13} /> Remplacer le plan (.xlsx)
                 <input type="file" accept=".xlsx,.xls" className="hidden" onChange={async e => {
                   const f = e.target.files?.[0];
@@ -490,18 +490,18 @@ export default function AchatsDossierPage() {
             {planMsg && <p className={`text-xs mt-2 ${planMsg.startsWith('✓') ? 'text-green-600' : 'text-red-600'}`}>{planMsg}</p>}
           </div>
 
-          <div className="bg-white rounded-lg border p-4">
+          <div className="card p-4">
             <h3 className="font-semibold text-gray-700 mb-3 text-sm">Recherche dans le plan comptable</h3>
             <div className="flex gap-2">
               <div className="relative flex-1">
                 <Search size={14} className="absolute left-3 top-2.5 text-gray-400" />
-                <input value={planSearch} onChange={e => handlePlanSearch(e.target.value)} placeholder="Rechercher un compte (code ou libellé)..." className="w-full border rounded pl-8 pr-3 py-2 text-sm" />
+                <input value={planSearch} onChange={e => handlePlanSearch(e.target.value)} placeholder="Rechercher un compte (code ou libellé)..." className="input-field pl-8 text-sm" />
               </div>
             </div>
             {planSearchResults.length > 0 && (
               <div className="mt-2 bg-gray-50 rounded border max-h-64 overflow-y-auto">
                 <table className="w-full text-xs">
-                  <thead><tr className="text-gray-500 border-b"><th className="p-2 text-left">Code</th><th className="p-2 text-left">Libellé</th><th className="p-2 text-center">Sens</th></tr></thead>
+                  <thead><tr className="table-header"><th className="p-2 text-left">Code</th><th className="p-2 text-left">Libellé</th><th className="p-2 text-center">Sens</th></tr></thead>
                   <tbody>
                     {planSearchResults.map(c => (
                       <tr key={c.code} className="border-b hover:bg-white"><td className="p-2 font-mono">{c.code}</td><td className="p-2">{c.libelle}</td><td className="p-2 text-center">{c.sens}</td></tr>
@@ -512,14 +512,14 @@ export default function AchatsDossierPage() {
             )}
           </div>
           {plan && (
-            <div className="bg-white rounded-lg border p-4">
+            <div className="card p-4">
               <h3 className="font-semibold text-gray-700 mb-3 text-sm">Comptes d'achats (6xxx)</h3>
               <div className="max-h-96 overflow-y-auto">
                 <table className="w-full text-xs">
-                  <thead><tr className="text-gray-500 border-b"><th className="p-2 text-left">Code</th><th className="p-2 text-left">Libellé</th><th className="p-2 text-center">Sens</th></tr></thead>
+                  <thead><tr className="table-header"><th className="p-2 text-left">Code</th><th className="p-2 text-left">Libellé</th><th className="p-2 text-center">Sens</th></tr></thead>
                   <tbody>
                     {plan.achats.map(c => (
-                      <tr key={c.code} className="border-b hover:bg-gray-50"><td className="p-2 font-mono">{c.code}</td><td className="p-2">{c.libelle}</td><td className="p-2 text-center">{c.sens}</td></tr>
+                      <tr key={c.code} className="border-b row-hover"><td className="p-2 font-mono">{c.code}</td><td className="p-2">{c.libelle}</td><td className="p-2 text-center">{c.sens}</td></tr>
                     ))}
                   </tbody>
                 </table>
@@ -540,7 +540,7 @@ export default function AchatsDossierPage() {
       {/* TAB: GENERATE */}
       {tab === 'generate' && (
         <div className="space-y-4">
-          <div className="bg-white rounded-lg border p-4 space-y-3">
+          <div className="card p-4 space-y-3">
             <div className="flex items-center gap-3">
               <Zap size={20} className="text-orange-600" />
               <div>
@@ -548,7 +548,7 @@ export default function AchatsDossierPage() {
                 <p className="text-xs text-gray-400">AI analyse chaque facture et génère les écritures (Journal AC)</p>
               </div>
               <button onClick={handleGenerateAll} disabled={generating || factures.length === 0 || !plan}
-                className="ml-auto px-4 py-2 bg-orange-600 text-white rounded text-sm hover:bg-orange-700 disabled:opacity-50 flex items-center gap-1">
+                className="ml-auto px-4 py-2 btn btn-orange rounded text-sm hover:bg-orange-700 disabled:opacity-50 flex items-center gap-1">
                 <Zap size={14} />{generating ? 'Génération AI...' : `Générer (${factures.length} factures)`}
               </button>
             </div>
@@ -571,13 +571,13 @@ export default function AchatsDossierPage() {
       {tab === 'ecritures' && (
         <div className="space-y-4">
           <div className="flex gap-2 flex-wrap">
-            <button onClick={addEcriture} className="bg-orange-600 text-white px-3 py-1.5 rounded text-sm hover:bg-orange-700 flex items-center gap-1">
+            <button onClick={addEcriture} className="btn btn-orange px-3 py-1.5 rounded text-sm hover:bg-orange-700 flex items-center gap-1">
               + Ajouter ligne
             </button>
             <button onClick={handleExportCSV} disabled={ecritures.length === 0} className="bg-green-600 text-white px-3 py-1.5 rounded text-sm hover:bg-green-700 flex items-center gap-1">
               <Download size={14} /> CSV
             </button>
-            <button onClick={handleExportXLSX} disabled={ecritures.length === 0} className="bg-blue-600 text-white px-3 py-1.5 rounded text-sm hover:bg-blue-700 flex items-center gap-1">
+            <button onClick={handleExportXLSX} disabled={ecritures.length === 0} className="btn btn-blue px-3 py-1.5 rounded text-sm hover:bg-blue-700 flex items-center gap-1">
               <Download size={14} /> XLSX
             </button>
             <button onClick={() => setEcritures([])} disabled={ecritures.length === 0} className="text-red-400 hover:text-red-600 text-sm border border-red-200 px-3 py-1.5 rounded">
@@ -585,9 +585,9 @@ export default function AchatsDossierPage() {
             </button>
           </div>
 
-          <div className="bg-white rounded-lg border overflow-x-auto">
+          <div className="card overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-gray-50 text-gray-600">
+              <thead className="table-header">
                 <tr>
                   <th className="px-2 py-2 text-left">Date</th>
                   <th className="px-2 py-2 text-left">Journal</th>
@@ -602,19 +602,19 @@ export default function AchatsDossierPage() {
               </thead>
               <tbody>
                 {ecritures.map(e => (
-                  <tr key={e.id} className="border-t hover:bg-gray-50">
-                    <td className="px-1 py-1"><input type="date" value={e.date_operation} onChange={ev => updateEcriture(e.id, 'date_operation', ev.target.value)} className="w-28 text-xs border rounded px-1 py-0.5" /></td>
+                  <tr key={e.id} className="row-hover">
+                    <td className="px-1 py-1"><input type="date" value={e.date_operation} onChange={ev => updateEcriture(e.id, 'date_operation', ev.target.value)} className="w-28 input-sm text-xs px-1 py-0.5" /></td>
                     <td className="px-2 py-1 text-xs font-mono">{e.journal_code}</td>
-                    <td className="px-1 py-1"><input value={e.numero_doc} onChange={ev => updateEcriture(e.id, 'numero_doc', ev.target.value)} className="w-24 text-xs border rounded px-1 py-0.5" /></td>
-                    <td className="px-1 py-1"><input value={e.compte} onChange={ev => updateEcriture(e.id, 'compte', ev.target.value)} className="w-16 text-xs border rounded px-1 py-0.5 font-mono" /></td>
-                    <td className="px-1 py-1"><input value={e.libelle} onChange={ev => updateEcriture(e.id, 'libelle', ev.target.value)} className="w-40 text-xs border rounded px-1 py-0.5" /></td>
+                    <td className="px-1 py-1"><input value={e.numero_doc} onChange={ev => updateEcriture(e.id, 'numero_doc', ev.target.value)} className="w-24 input-sm text-xs px-1 py-0.5" /></td>
+                    <td className="px-1 py-1"><input value={e.compte} onChange={ev => updateEcriture(e.id, 'compte', ev.target.value)} className="w-16 input-sm text-xs px-1 py-0.5 font-mono" /></td>
+                    <td className="px-1 py-1"><input value={e.libelle} onChange={ev => updateEcriture(e.id, 'libelle', ev.target.value)} className="w-40 input-sm text-xs px-1 py-0.5" /></td>
                     <td className="px-2 py-1 text-center">
-                      <select value={e.sens} onChange={ev => updateEcriture(e.id, 'sens', ev.target.value)} className="text-xs border rounded px-1 py-0.5">
+                      <select value={e.sens} onChange={ev => updateEcriture(e.id, 'sens', ev.target.value)} className="input-sm text-xs px-1 py-0.5">
                         <option value="D">D</option><option value="C">C</option>
                       </select>
                     </td>
-                    <td className="px-1 py-1"><input type="number" step="0.001" value={e.sens === 'D' ? e.montant : ''} onChange={ev => { const v = parseFloat(ev.target.value) || 0; updateEcriture(e.id, 'montant', v); updateEcriture(e.id, 'sens', 'D'); }} className="w-24 text-xs border rounded px-1 py-0.5 text-right font-mono" placeholder="0.000" /></td>
-                    <td className="px-1 py-1"><input type="number" step="0.001" value={e.sens === 'C' ? e.montant : ''} onChange={ev => { const v = parseFloat(ev.target.value) || 0; updateEcriture(e.id, 'montant', v); updateEcriture(e.id, 'sens', 'C'); }} className="w-24 text-xs border rounded px-1 py-0.5 text-right font-mono" placeholder="0.000" /></td>
+                    <td className="px-1 py-1"><input type="number" step="0.001" value={e.sens === 'D' ? e.montant : ''} onChange={ev => { const v = parseFloat(ev.target.value) || 0; updateEcriture(e.id, 'montant', v); updateEcriture(e.id, 'sens', 'D'); }} className="w-24 input-sm text-xs px-1 py-0.5 text-right font-mono" placeholder="0.000" /></td>
+                    <td className="px-1 py-1"><input type="number" step="0.001" value={e.sens === 'C' ? e.montant : ''} onChange={ev => { const v = parseFloat(ev.target.value) || 0; updateEcriture(e.id, 'montant', v); updateEcriture(e.id, 'sens', 'C'); }} className="w-24 input-sm text-xs px-1 py-0.5 text-right font-mono" placeholder="0.000" /></td>
                     <td className="px-1"><button onClick={() => deleteEcriture(e.id)} className="text-red-400 hover:text-red-600"><Trash2 size={12} /></button></td>
                   </tr>
                 ))}
@@ -638,7 +638,7 @@ export default function AchatsDossierPage() {
       {/* TAB: EXPORT (Contrôle + Export) */}
       {tab === 'export' && (
         <div className="space-y-4">
-          <div className="bg-white rounded-lg border p-4 space-y-3">
+          <div className="card p-4 space-y-3">
             <div className="flex items-center gap-3">
               <ShieldCheck size={20} className="text-blue-600" />
               <div>
@@ -646,7 +646,7 @@ export default function AchatsDossierPage() {
                 <p className="text-xs text-gray-400">Vérifie balance, TVA, comptes du plan</p>
               </div>
               <button onClick={handleVerifyAI} disabled={verifying || ecritures.length === 0}
-                className="ml-auto px-4 py-2 bg-blue-600 text-white rounded text-sm hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1">
+                className="ml-auto px-4 py-2 btn btn-blue rounded text-sm hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1">
                 <ShieldCheck size={14} />{verifying ? 'Vérification...' : 'Vérifier avec IA'}
               </button>
             </div>
@@ -674,7 +674,7 @@ export default function AchatsDossierPage() {
             </div>
           )}
 
-          <div className="bg-white rounded-lg border p-4 space-y-3">
+          <div className="card p-4 space-y-3">
             <div className="flex items-center gap-3">
               <Trash2 size={20} className="text-orange-600" />
               <div>
@@ -682,7 +682,7 @@ export default function AchatsDossierPage() {
                 <p className="text-xs text-gray-400">Doublons inter-pièces + cas résiduels (l'intra-pièce et le remappage sont déjà auto)</p>
               </div>
               <button onClick={analyzeCleanup} disabled={ecritures.length === 0 || !plan}
-                className="ml-auto px-4 py-2 bg-orange-600 text-white rounded text-sm hover:bg-orange-700 disabled:opacity-50">
+                className="ml-auto px-4 py-2 btn btn-orange rounded text-sm hover:bg-orange-700 disabled:opacity-50">
                 Analyser
               </button>
             </div>
@@ -737,13 +737,13 @@ export default function AchatsDossierPage() {
             )}
           </div>
 
-          <div className="bg-white rounded-lg border p-4 space-y-3">
+          <div className="card p-4 space-y-3">
             <h3 className="font-semibold text-gray-700 text-sm">Export</h3>
             <div className="flex gap-3 items-center flex-wrap">
               <button onClick={handleExportCSV} disabled={ecritures.length === 0} className="bg-green-600 text-white px-4 py-2 rounded text-sm hover:bg-green-700 disabled:opacity-50 flex items-center gap-1">
                 <Download size={15} /> Export CSV
               </button>
-              <button onClick={handleExportXLSX} disabled={ecritures.length === 0} className="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1">
+              <button onClick={handleExportXLSX} disabled={ecritures.length === 0} className="btn btn-blue px-4 py-2 rounded text-sm hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1">
                 <Download size={15} /> Export XLSX
               </button>
               <span className="text-sm text-gray-500">{factures.length} factures / {ecritures.length} écritures</span>

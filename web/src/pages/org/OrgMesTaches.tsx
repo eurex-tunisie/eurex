@@ -76,7 +76,7 @@ export default function OrgMesTaches() {
           onChange={e => setQ(e.target.value)}
           placeholder="Rechercher tâche ou client…"
           data-testid="mes-taches-search"
-          className="px-3 py-2 border border-gray-200 rounded-lg text-sm w-56 focus:ring-2 focus:ring-purple-500 outline-none"
+          className="input-sm px-3 py-2 text-sm w-56"
         />
       </div>
 
@@ -102,13 +102,15 @@ export default function OrgMesTaches() {
       {error && <p className="text-sm text-red-600 mb-3">{error}</p>}
 
       {loading ? (
-        <p className="text-sm text-gray-400">Chargement…</p>
+        <div className="flex items-center justify-center py-20">
+          <span className="inline-block w-8 h-8 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" />
+        </div>
       ) : tasks.length === 0 ? (
-        <div className="bg-white rounded-xl border border-gray-200 p-8 text-center text-sm text-gray-400">
+        <div className="card p-8 text-center text-sm text-gray-400">
           Aucune tâche pour ce filtre.
         </div>
       ) : (
-        <div className="bg-white rounded-xl border border-gray-200 divide-y divide-gray-100 overflow-hidden">
+        <div className="card divide-y divide-gray-100 overflow-hidden">
           {tasks.map(t => {
             const meta = STATUS_META[t.status] || { label: t.status, cls: 'bg-gray-100 text-gray-600' };
             const late = t.days_left !== null && t.days_left < 0 && t.status !== 'fait';
@@ -123,6 +125,15 @@ export default function OrgMesTaches() {
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-sm font-semibold text-gray-900 truncate">{t.label}</span>
                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${meta.cls}`}>{meta.label}</span>
+                    {t.is_tagged && (
+                      <span
+                        className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700"
+                        data-testid="mes-taches-tagged"
+                        title={t.tagged_by_name ? `Tagué par ${t.tagged_by_name} sur cette tâche` : 'Vous êtes tagué sur cette tâche'}
+                      >
+                        👥 {t.tagged_by_name ? `Tagué par ${t.tagged_by_name}` : 'Tagué'}
+                      </span>
+                    )}
                     {late && (
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700 animate-pulse" data-testid="mes-taches-late">
                         Retard {t.days_left}j

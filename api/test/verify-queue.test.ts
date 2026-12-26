@@ -49,7 +49,7 @@ test('les compteurs de validation ignorent le mois et le perimetre d export', ()
 });
 
 test('le chrono en cours vient d une seule requete pour tout le cabinet', () => {
-  assert.ok(SRC.includes('SELECT te.user_id, te.started_at, t.label AS task_label FROM org_time_entries te LEFT JOIN org_tasks t ON t.id = te.task_id WHERE te.stopped_at IS NULL'),
+  assert.ok(SRC.includes('SELECT te.user_id, te.task_id, te.started_at, t.label AS task_label, t.dossier_id AS dossier_id FROM org_time_entries te LEFT JOIN org_tasks t ON t.id = te.task_id WHERE te.stopped_at IS NULL'),
     'le libelle de la tâche doit venir de la meme requete que le chrono');
   assert.ok(!SRC.includes('new Map((running as any[]).map(r => [r.user_id, r.started_at]))'),
     'runByUser doit porter la ligne (debut + libelle), pas le seul started_at');
@@ -60,4 +60,17 @@ test('la file de validation reste celle de /api/org/tasks/verify (a_verifier, no
     'la file de l expert doit rester basee sur a_verifier');
   const upd = SRC.match(/status = 'a_verifier'/g) || [];
   assert.ok(upd.length >= 1, 'le passage en a_verifier doit rester en place');
+});
+
+test('validation avec comptables taguees : temps pointe pour les deux + annulation complete', () => {
+  assert.ok(SRC.includes('verify_comptables'),
+    'la modale de validation doit envoyer les comptables presents a la seance');
+  assert.ok(SRC.includes("role = 'comptable' AND is_active = 1 AND id IN"),
+    'seuls les comptables actifs du cabinet sont acceptes');
+  assert.ok(SRC.includes('Validation (avec ${user.full_name})'),
+    'le comptable tague recoit son pointage avec la note de seance commune');
+  assert.ok(SRC.includes('time_entry_ids: entryIds'),
+    'l audit task_verified doit lister tous les pointages crees (expert + comptables)');
+  assert.ok(SRC.includes('oldDetails?.time_entry_ids'),
+    'l annulation doit retirer le pointage de l expert ET ceux des comptables');
 });

@@ -61,33 +61,33 @@ export default function BaudUpload() {
   return (
     <div className="space-y-4 mt-4">
       <h2 className="text-xl font-semibold">Upload fiche navette</h2>
-      <div className="bg-white border rounded-lg p-4 space-y-3">
+      <div className="card p-4 space-y-3">
         <div className="grid grid-cols-3 gap-3">
           <div>
             <label className="text-xs text-gray-500">Societe</label>
-            <select value={societeId} onChange={e => setSocieteId(e.target.value)} className="w-full border rounded px-3 py-2 text-sm mt-1">
+            <select value={societeId} onChange={e => setSocieteId(e.target.value)} className="input-field text-sm mt-1">
               <option value="">— Choisir —</option>
               {societes.map(s => <option key={s.id} value={s.id}>{s.nom}</option>)}
             </select>
           </div>
           <div>
             <label className="text-xs text-gray-500">Mois</label>
-            <select value={mois} onChange={e => setMois(Number(e.target.value))} className="w-full border rounded px-3 py-2 text-sm mt-1">
+            <select value={mois} onChange={e => setMois(Number(e.target.value))} className="input-field text-sm mt-1">
               {Array.from({ length: 12 }, (_, i) => i + 1).map(m => <option key={m} value={m}>{String(m).padStart(2, '0')}</option>)}
             </select>
           </div>
           <div>
             <label className="text-xs text-gray-500">Annee</label>
-            <select value={annee} onChange={e => setAnnee(Number(e.target.value))} className="w-full border rounded px-3 py-2 text-sm mt-1">
+            <select value={annee} onChange={e => setAnnee(Number(e.target.value))} className="input-field text-sm mt-1">
               {[2024, 2025, 2026].map(y => <option key={y} value={y}>{y}</option>)}
             </select>
           </div>
         </div>
-        <button onClick={loadOrCreateDossier} className="px-4 py-2 bg-blue-600 text-white rounded text-sm hover:bg-blue-700">Charger le dossier</button>
+        <button onClick={loadOrCreateDossier} className="px-4 py-2 btn btn-blue rounded text-sm hover:bg-blue-700">Charger le dossier</button>
       </div>
 
       {dossier && (
-        <div className="bg-white border rounded-lg p-4 space-y-3">
+        <div className="card p-4 space-y-3">
           <p className="text-sm text-gray-600">Dossier: {String(mois).padStart(2, '0')}/{annee} — Statut: <span className="font-medium">{dossier.statut}</span></p>
           {dossier.fichier_navette_nom && <p className="text-sm text-green-600">Fichier: {dossier.fichier_navette_nom}</p>}
           <div className="flex gap-3 items-end">

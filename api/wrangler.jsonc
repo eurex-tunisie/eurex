@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "eurex-api",
-  "main": "src/index.ts",
+  "main": "src/worker.ts",
   "compatibility_date": "2026-08-30",
   "compatibility_flags": ["nodejs_compat"],
   "d1_databases": [
@@ -27,7 +27,12 @@
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
-      "id": "6dad0898ae134a2da1ae91acedbb82dc"
+      "id": "6dad0898ae134a2da1ae91acedbb82dc",
+      // Emulation locale : wrangler dev refuse de demarrer sans ce champ (ou
+      // l'env CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE).
+      // URL bidon — aucun connecteur ne l'utilise tant que le mode est "d1"
+      // (applyBackend retourne l'environnement tel quel sans double ecriture).
+      "localConnectionString": "postgres://postgres:postgres@127.0.0.1:5432/localdev"
     }
   ],
   "ai": {
@@ -36,13 +41,14 @@
   // 1er janvier 00:15 UTC : passage automatique au nouvel exercice
   // Chaque jour 00:05 UTC : resync Supabase -> D1 puis retour sur D1
   //   (le quota gratuit D1 se remet a zero a 00:00 UTC)
-  // Chaque 6h (11,17,23,05 UTC) : keep-alive Supabase pur (SELECT 1) — la base
-  //   gratuite se met en pause apres 7 jours sans activity, le cron journalier
-  //   ne suffit plus depuis l'incident de pause ; on le rythme maintenant q6h.
+  // 4x/jour (00:11, 06:11, 12:11, 17:11 UTC) : keep-alive Supabase pur
+  //   (SELECT 1) — la base gratuite se met en pause apres 7 jours sans
+  //   activite. 17:11 UTC = 18:11 Tunis : ce tir applique aussi le garde-fou
+  //   chrono (plafond norme + 30 min, coupure 18:00 pile).
   // Pas de copie vers eurex-db-copy : Supabase tient ce role en continu depuis
   //   2026-10-11 ; l'operation reste disponible a la main via POST /internal/sync-copy
   "triggers": {
-    "crons": ["15 0 1 1 *", "5 0 * * *", "11 */6 * * *"]
+    "crons": ["15 0 1 1 *", "5 0 * * *", "11 0,6,12,17 * * *"]
   },
   "vars": {
     "ENVIRONMENT": "production"

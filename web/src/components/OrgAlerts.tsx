@@ -137,7 +137,7 @@ export default function OrgAlerts({ dossierId, personType, exportStatus }: Props
   };
 
   return (
-    <div className={`bg-white border border-gray-200 rounded-xl space-y-3 ${min ? 'px-3 py-1.5' : 'p-4'}`} data-testid="org-alerts">
+    <div className={`card space-y-3 ${min ? 'px-3 py-1.5' : 'p-4'}`} data-testid="org-alerts">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <h3 className="text-sm font-semibold text-gray-700 flex items-center gap-2">
           <Bell size={14} className="text-amber-500" />
@@ -268,8 +268,8 @@ export default function OrgAlerts({ dossierId, personType, exportStatus }: Props
       ))}
 
       {open && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setOpen(false)}>
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4" onClick={e => e.stopPropagation()}>
+        <div className="modal-overlay" onClick={() => setOpen(false)}>
+          <div className="bg-white rounded-2xl shadow-modal animate-rise w-full max-w-md p-6 space-y-4" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-gray-900">⏰ {editId ? t('alerts.edit_title') : t('alerts.new_title')}</h3>
               <button onClick={() => setOpen(false)} className="text-gray-400 hover:text-gray-600 text-xl leading-none">✕</button>
@@ -279,7 +279,7 @@ export default function OrgAlerts({ dossierId, personType, exportStatus }: Props
                 value={title}
                 onChange={e => setTitle(e.target.value)}
                 placeholder="Ex : Déclaration TVA, Avis d'imposition IS…"
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-amber-500 outline-none"
+                className="input-field w-full px-3 py-2 text-sm"
                 autoFocus
               />
               <div className="grid grid-cols-3 gap-2">
@@ -289,7 +289,7 @@ export default function OrgAlerts({ dossierId, personType, exportStatus }: Props
                     type="date"
                     value={dueDate}
                     onChange={e => setDueDate(e.target.value)}
-                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-amber-500 outline-none"
+                    className="input-field w-full px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
@@ -297,7 +297,7 @@ export default function OrgAlerts({ dossierId, personType, exportStatus }: Props
                   <select
                     value={category}
                     onChange={e => setCategory(e.target.value)}
-                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-amber-500 outline-none"
+                    className="input-field w-full px-3 py-2 text-sm"
                   >
                     <option value="">— {t('alerts.cat_none')}</option>
                     <option value="morale">🏢 {t('alerts.cat_morale')}</option>
@@ -309,7 +309,7 @@ export default function OrgAlerts({ dossierId, personType, exportStatus }: Props
                   <select
                     value={lead}
                     onChange={e => setLead(Number(e.target.value))}
-                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-amber-500 outline-none"
+                    className="input-field w-full px-3 py-2 text-sm"
                   >
                     {[0, 1, 3, 7, 14, 30].map(n => (
                       <option key={n} value={n}>{n} {t('alerts.days_before')}</option>
@@ -322,7 +322,7 @@ export default function OrgAlerts({ dossierId, personType, exportStatus }: Props
                 <select
                   value={recurrence}
                   onChange={e => setRecurrence(e.target.value)}
-                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-amber-500 outline-none"
+                  className="input-field w-full px-3 py-2 text-sm"
                 >
                   <option value="once">{t('alerts.once')}</option>
                   <option value="mensuelle">{t('alerts.monthly')}</option>
@@ -355,7 +355,7 @@ export default function OrgAlerts({ dossierId, personType, exportStatus }: Props
                 onChange={e => setNote(e.target.value)}
                 placeholder={t('alerts.note')}
                 rows={2}
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-amber-500 outline-none resize-none"
+                className="input-field w-full px-3 py-2 text-sm resize-none"
               />
               {dossierId && (
                 <p className="text-[11px] text-gray-400">📎 {t('alerts.for_dossier')}</p>

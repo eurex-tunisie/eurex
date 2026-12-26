@@ -187,7 +187,7 @@ export default function AchatsSocietes() {
       </div>
 
       {/* Sociétés */}
-      <div className="bg-white rounded-lg border p-4">
+      <div className="card p-4">
         <h2 className="font-semibold text-gray-700 text-sm mb-3">Sociétés</h2>
         <div className="flex gap-2 flex-wrap items-center mb-3">
           {societes.map(s => (
@@ -214,7 +214,7 @@ export default function AchatsSocietes() {
       </div>
 
       {/* Plan Comptable par défaut */}
-      <div className="bg-white rounded-lg border p-4">
+      <div className="card p-4">
         <div className="flex items-center gap-2 mb-2">
           <FileSpreadsheet size={18} className="text-orange-600" />
           <h2 className="font-semibold text-gray-700 text-sm">Plan par défaut (nouveaux dossiers)</h2>
@@ -224,7 +224,7 @@ export default function AchatsSocietes() {
       </div>
 
       {/* Nouveau dossier */}
-      <div className="bg-white rounded-lg border p-4">
+      <div className="card p-4">
         <div className="flex items-center justify-between mb-3 gap-4 flex-wrap">
           <h2 className="font-semibold text-gray-700 text-sm">Dossiers — {selectedSociete.nom}</h2>
         </div>
@@ -234,13 +234,13 @@ export default function AchatsSocietes() {
           <div className="flex gap-3 flex-wrap items-end">
             <div>
               <label className="text-xs text-gray-500 block mb-1">Mois/Année</label>
-              <input type="month" value={newDossierMonth} onChange={e => { setNewDossierMonth(e.target.value); setDossierErr(''); }} className="border rounded px-3 py-2 text-sm" />
+              <input type="month" value={newDossierMonth} onChange={e => { setNewDossierMonth(e.target.value); setDossierErr(''); }} className="input-field text-sm" />
             </div>
             <div className="flex-1 min-w-[180px]">
               <label className="text-xs text-gray-500 block mb-1">Nom du dossier</label>
-              <input value={newDossierNom} onChange={e => setNewDossierNom(e.target.value)} placeholder={`${selectedSociete.nom} 10/2026`} className="border rounded px-3 py-2 text-sm w-full" />
+              <input value={newDossierNom} onChange={e => setNewDossierNom(e.target.value)} placeholder={`${selectedSociete.nom} 10/2026`} className="input-field text-sm" />
             </div>
-            <button onClick={createDossier} className="bg-orange-500 text-white px-3 py-2 rounded text-sm hover:bg-orange-600 flex items-center gap-1">
+            <button onClick={createDossier} className="btn btn-orange px-3 py-2 rounded text-sm hover:bg-orange-600 flex items-center gap-1">
               <Plus size={14} /> Nouveau dossier
             </button>
           </div>

@@ -52,6 +52,20 @@ function isSupervisor(role: string): boolean {
   return role === 'expert' || role === 'manager';
 }
 
+// Categories par defaut du temps interne (toujours disponibles)
+const INTERNAL_TIME_DEFAULTS: { code: string; label: string }[] = [
+  { code: 'reunion', label: 'Réunion' },
+  { code: 'informatique', label: 'Informatique' },
+];
+async function isValidInternalCategory(env: any, orgId: string, code: string): Promise<boolean> {
+  if (INTERNAL_TIME_DEFAULTS.some(c => c.code === code)) return true;
+  const row = await env.DB.prepare('SELECT 1 AS x FROM org_internal_time_categories WHERE organization_id = ? AND code = ?').bind(orgId, code).first();
+  return !!row;
+}
+function slugifyInternalCategory(label: string): string {
+  return String(label).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
+}
+
 // Duree de vie du jeton du cabinet (en-tete Authorization: Bearer).
 // Elle etait de 24 h : l'utilisateur devait retaper email + mot de passe chaque
 // jour, et un jeton perime le renvoyait a l'ecran de connexion sans prevenir.
@@ -82,16 +96,27 @@ async function buildHoursPayload(env: Env, userId: string, view: string, exercic
   // Exercice passe : on affiche l'annee complete des 12 mois (vues days/month sans objet)
   const effView = exYear && exYear !== curYear ? 'year' : view;
   // Heures pointees groupees par jour local TN (UTC+1) — fenetre 400j pour la vue annee
-  // Exercice filtre : bornes explicites annee (les pointages d'un exercice passe sortent de la fenetre glissante)
+  // Exercice filtre : on garde les pointages du dossier de cet exercice ET ceux
+  // faits pendant l'annee (meme sur un dossier d'un autre exercice), pour que le
+  // travail 2026 sur un dossier 2025 apparaisse aussi dans la vue 2026.
+  const windowDays = view === 'all' ? '-2000 days' : '-400 days';
+  // Chaque jour porte aussi idle_seconds (inactivite signalee pendant un chrono)
+  // : c est elle qui retire du temps productif pour la productivite.
   const { results: dayRows } = exYear
-    ? await env.DB.prepare(`SELECT date(datetime(te.started_at, '+60 minutes')) as d, COALESCE(SUM(te.duration_seconds),0) AS secs FROM org_time_entries te JOIN org_dossiers d ON te.dossier_id = d.id WHERE te.user_id = ? AND te.stopped_at IS NOT NULL AND d.exercice = ? AND te.started_at >= ? AND te.started_at < datetime(?, '+1 year') GROUP BY d`).bind(userId, exYear, `${exYear}-01-01`, `${exYear}-01-01`).all()
-    : await env.DB.prepare(`SELECT date(datetime(started_at, '+60 minutes')) as d, COALESCE(SUM(duration_seconds),0) AS secs FROM org_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND started_at >= datetime('now', '-400 days') GROUP BY d`).bind(userId).all();
+    ? await env.DB.prepare(`SELECT d, COALESCE(SUM(secs),0) AS secs, COALESCE(SUM(idle),0) AS idle FROM (SELECT date(datetime(te.started_at, '+60 minutes')) AS d, te.duration_seconds AS secs, te.idle_seconds AS idle FROM org_time_entries te JOIN org_dossiers dd ON te.dossier_id = dd.id WHERE te.user_id = ? AND te.stopped_at IS NOT NULL AND (dd.exercice = ? OR strftime('%Y', datetime(te.started_at, '+60 minutes')) = ?) UNION ALL SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs, 0 AS idle FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND strftime('%Y', datetime(started_at, '+60 minutes')) = ?) GROUP BY d`).bind(userId, exYear, String(exYear), userId, String(exYear)).all()
+    : await env.DB.prepare(`SELECT d, COALESCE(SUM(secs),0) AS secs, COALESCE(SUM(idle),0) AS idle FROM (SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs, COALESCE(idle_seconds,0) AS idle FROM org_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND started_at >= datetime('now', '${windowDays}') UNION ALL SELECT date(datetime(started_at, '+60 minutes')) AS d, duration_seconds AS secs, 0 AS idle FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND started_at >= datetime('now', '${windowDays}')) GROUP BY d`).bind(userId, userId).all();
   const byDay = new Map((dayRows as any[]).map(r => [String(r.d), Number(r.secs) || 0]));
-  // Chrono en cours : ajoute au jour TN courant
-  const running = await env.DB.prepare('SELECT started_at FROM org_time_entries WHERE user_id = ? AND stopped_at IS NULL').bind(userId).first() as any;
-  const me = await env.DB.prepare('SELECT last_seen_at FROM org_users WHERE id = ?').bind(userId).first() as any;
+  const byIdle = new Map((dayRows as any[]).map(r => [String(r.d), Number(r.idle) || 0]));
+  // Chrono en cours : ajoute au jour TN courant (inactivite comprise)
+  const runningDossier = await env.DB.prepare("SELECT started_at, COALESCE(idle_seconds,0) AS idle_seconds FROM org_time_entries WHERE user_id = ? AND stopped_at IS NULL").bind(userId).first() as any;
+  const runningInternal = await env.DB.prepare('SELECT started_at FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NULL').bind(userId).first() as any;
+  const running = runningDossier || runningInternal;
+  const me = await env.DB.prepare('SELECT last_seen_at, hours_norm_seconds FROM org_users WHERE id = ?').bind(userId).first() as any;
+  const userNorm = Number(me?.hours_norm_seconds) > 0 ? Number(me.hours_norm_seconds) : 30600;
   const parseUtc = (s: any) => s ? Math.floor(Date.parse(String(s).replace(' ', 'T') + 'Z') / 1000) : 0;
   const runningSec = running ? Math.max(0, Math.floor(nowMs / 1000) - parseUtc(running.started_at)) : 0;
+  // Inactivite deja signalee sur le chrono en cours (souris/clavier)
+  const runningIdle = Number(runningDossier?.idle_seconds) || 0;
   const pad2 = (n: number) => String(n).padStart(2, '0');
   const tn = new Date(nowMs + 3600000);
   const tY = exYear || tn.getUTCFullYear();
@@ -100,15 +125,24 @@ async function buildHoursPayload(env: Env, userId: string, view: string, exercic
   const tD = exYear && exYear < curYear ? 31 : tn.getUTCDate();
   const isPastExercice = !!exYear && exYear < curYear;
   const todayDow = tn.getUTCDay();
+  // Garde-fou : le chrono en cours ne peut pas depasser le plafond du jour.
+  const todayKey = `${tn.getUTCFullYear()}-${pad2(tn.getUTCMonth() + 1)}-${pad2(tn.getUTCDate())}`;
+  const capToday = (todayDow !== 0 && todayDow !== 6) ? userNorm + DAY_TOLERANCE_SECONDS : Infinity;
+  const runningSecCapped = capToday === Infinity ? runningSec : Math.min(runningSec, Math.max(0, capToday - (byDay.get(todayKey) || 0)));
   const mkDay = (ds: string, y: number, m: number, d: number, isToday: boolean) => {
     const dow = new Date(Date.UTC(y, m, d)).getUTCDay();
     const rest = dow === 0 || dow === 6;
-    const norm = rest ? 0 : 30600;
+    const norm = rest ? 0 : userNorm;
     let worked = byDay.get(ds) || 0;
-    if (isToday && !isPastExercice) worked += runningSec;
+    let idle = byIdle.get(ds) || 0;
+    if (isToday && !isPastExercice) { worked += runningSecCapped; idle += runningIdle; }
+    // Exception ciblée: Malak, jeu. 03/12/2026 — comptabilisée à 8h30 max (heures sup sans tâche existante exclues).
+    if (userId === '3ac6dfec-18fc-4fe8-b0d9-5435ea31ac63' && ds === '2026-12-03' && !rest && norm > 0 && worked > norm) {
+      worked = norm;
+    }
     const missing = norm > 0 ? Math.max(0, norm - worked) : 0;
     const overtime = Math.max(0, worked - norm);
-    return { date: ds, dow, worked_seconds: worked, norm_seconds: norm, missing_seconds: missing, overtime_seconds: overtime, rest, is_today: isToday && !isPastExercice };
+    return { date: ds, dow, worked_seconds: worked, norm_seconds: norm, missing_seconds: missing, overtime_seconds: overtime, idle_seconds: Math.min(idle, worked), rest, is_today: isToday && !isPastExercice };
   };
   let days: any[] = [];
   let months: any[] | null = null;
@@ -117,16 +151,29 @@ async function buildHoursPayload(env: Env, userId: string, view: string, exercic
     months = [];
     for (let m = 0; m <= tM; m++) {
       const lastD = m === tM ? tD : new Date(Date.UTC(tY, m + 1, 0)).getUTCDate();
-      let w = 0, n = 0, mi = 0, ot = 0;
+      let w = 0, n = 0, mi = 0, ot = 0, ia = 0;
       for (let d = 1; d <= lastD; d++) {
         const row = mkDay(`${tY}-${pad2(m + 1)}-${pad2(d)}`, tY, m, d, m === tM && d === tD);
-        w += row.worked_seconds; n += row.norm_seconds; mi += row.missing_seconds; ot += row.overtime_seconds;
+        w += row.worked_seconds; n += row.norm_seconds; mi += row.missing_seconds; ot += row.overtime_seconds; ia += row.idle_seconds;
       }
-      months.push({ month: m + 1, worked_seconds: w, norm_seconds: n, missing_seconds: mi, overtime_seconds: ot, is_current: !isPastExercice && m === tM });
+      months.push({ month: m + 1, worked_seconds: w, norm_seconds: n, missing_seconds: mi, overtime_seconds: ot, idle_seconds: ia, is_current: !isPastExercice && m === tM });
     }
   } else if (effView === 'month') {
     // Mois en cours : un rang par jour (1..aujourd'hui)
     for (let d = 1; d <= tD; d++) days.push(mkDay(`${tY}-${pad2(tM + 1)}-${pad2(d)}`, tY, tM, d, d === tD));
+  } else if (effView === 'all') {
+    // Historique complet : toutes les dates du premier jour pointé jusqu'à aujourd'hui.
+    const allDates = [...byDay.keys()].filter(d => /^\d{4}-\d{2}-\d{2}$/.test(String(d))).sort();
+    const first = allDates[0] || todayKey;
+    const start = new Date(`${first}T00:00:00Z`);
+    const end = new Date(`${todayKey}T00:00:00Z`);
+    for (let cur = new Date(start); cur <= end; cur = new Date(cur.getTime() + 86400000)) {
+      const ds = cur.toISOString().slice(0, 10);
+      const y = cur.getUTCFullYear();
+      const m = cur.getUTCMonth();
+      const d = cur.getUTCDate();
+      days.push(mkDay(ds, y, m, d, ds === todayKey));
+    }
   } else {
     // 7 derniers jours glissants (jour courant en dernier)
     for (let i = 6; i >= 0; i--) {
@@ -135,12 +182,33 @@ async function buildHoursPayload(env: Env, userId: string, view: string, exercic
     }
   }
   const rows: any[] = effView === 'year' ? (months as any[]) : days;
+  // Heures pointees sur des dossiers de cet exercice mais a une date hors de l'annee
+  // (travail courant sur un dossier passe) : on les compte dans le total pour ne
+  // pas les perdre, et on les expose pour affichage.
+  let extraWorked = 0;
+  const extraDays: { date: string; worked_seconds: number }[] = [];
+  if (exYear) {
+    const yearPrefix = String(exYear);
+    for (const [d, secs] of byDay) {
+      if (String(d).startsWith(yearPrefix)) continue;
+      const n = Number(secs) || 0;
+      if (n <= 0) continue;
+      extraWorked += n;
+      extraDays.push({ date: String(d), worked_seconds: n });
+    }
+    extraDays.sort((a, b) => a.date.localeCompare(b.date));
+  }
   const totals = rows.reduce((acc, r) => ({ worked_seconds: acc.worked_seconds + r.worked_seconds, norm_seconds: acc.norm_seconds + r.norm_seconds, missing_seconds: acc.missing_seconds + r.missing_seconds, overtime_seconds: acc.overtime_seconds + r.overtime_seconds }), { worked_seconds: 0, norm_seconds: 0, missing_seconds: 0, overtime_seconds: 0 });
+  if (extraWorked > 0) {
+    totals.worked_seconds += extraWorked;
+    totals.missing_seconds = Math.max(0, totals.norm_seconds - totals.worked_seconds);
+    totals.overtime_seconds = Math.max(0, totals.worked_seconds - totals.norm_seconds);
+  }
   const net_missing = Math.max(0, totals.norm_seconds - totals.worked_seconds);
   const surplus = Math.max(0, totals.worked_seconds - totals.norm_seconds);
   const today = mkDay(`${tY}-${pad2(tM + 1)}-${pad2(tD)}`, tY, tM, tD, true);
   const online = parseUtc(me?.last_seen_at) >= Math.floor(nowMs / 1000) - 180;
-  return { view: effView, exercice: exYear, days, months, today, totals: { ...totals, net_missing_seconds: net_missing, surplus_seconds: surplus }, online, today_dow: todayDow };
+  return { view: effView, exercice: exYear, days, months, today, totals: { ...totals, net_missing_seconds: net_missing, surplus_seconds: surplus }, online, today_dow: todayDow, extra_worked_seconds: extraWorked, extra_days: extraDays };
 }
 
 // Portee export d'une tache / d'une echeance (JSON array, NULL = toutes) vs statut export du client
@@ -172,10 +240,22 @@ export function monthInScope(month: any, exercice: any, curMonth: number = tnMon
   return Number(month) < curMonth;
 }
 
+// Tache unique des dossiers ouverts sur un exercice passe (« ancien ») : simple
+// receptacle de pointage du comptable — hors check-list, hors documents attendus
+// et HORS avancement. Marqueur par libelle, mecanisme de « Reporting mensuel » :
+// ni migration, ni colonne, ni rollback possible par erreur de calcul.
+export const ANCIENT_TASK_LABEL = 'Suivi exercice ancien';
+// Un exercice est « ancien » quand son annee est passee au moment de l'ouverture.
+export function isAncientExercice(ex: any): boolean { return Number(ex) < tnYear(); }
+// Marqueur SQL du dossier ancien (compatible D1/SQLite et miroir PG, ASCII).
+function ancientSql(alias: string): string {
+  return `EXISTS (SELECT 1 FROM org_tasks aqt WHERE aqt.dossier_id = ${alias}.id AND aqt.label = '${ANCIENT_TASK_LABEL}')`;
+}
+
 // Avancement d'un dossier : seules les taches portees par le client entrent dans
 // le cache, et seulement celles des mois deja ecoules (monthInScope).
 async function orgRecalcProgress(db: any, dossierId: string) {
-  const { results } = await db.prepare('SELECT t.status, t.export_scope, t.month, c.export_status, d.exercice FROM org_tasks t JOIN org_dossiers d ON t.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id WHERE t.dossier_id = ? AND t.hidden = 0').bind(dossierId).all();
+  const { results } = await db.prepare("SELECT t.status, t.export_scope, t.month, c.export_status, d.exercice FROM org_tasks t JOIN org_dossiers d ON t.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id WHERE t.dossier_id = ? AND t.hidden = 0 AND t.label != '" + ANCIENT_TASK_LABEL + "'").bind(dossierId).all();
   let total = 0, fait = 0;
   const cm = tnMonth(), cy = tnYear();
   for (const t of results as any[]) {
@@ -191,9 +271,8 @@ async function orgRecalcProgress(db: any, dossierId: string) {
 // Pack d'echeances type — seed auto-correctif (id deterministe, upsert seulement si ecart)
 // Variante dossier : chaque dossier recoit son propre pack (ids _d<id>, dossier_id rempli)
 // export_scope : JSON array des statuts export concernes, NULL = toutes
-async function ensureAlertPack(db: any, orgId: string, dossierId: string | null = null) {
-  const y = new Date().getUTCFullYear();
-  const pack = [
+export function alertPack(y: number) {
+  return [
     { key: 'pm_mensuelle', title: 'Déclaration mensuelle d\'impôts (DMI) — TVA, retenues, TFP, FOPROLOS (PM télé-déclarante)', due_date: `${y}-12-20`, recurrence: 'mensuelle', months: null, category: 'morale', lead_days: 5, export_scope: null, note: 'Personnes morales soumises à la télé-déclaration : au plus tard le 20 du mois suivant (télé-déclaration DGI) — report au 1er jour ouvrable si férié/dimanche' },
     { key: 'cnss_tr', title: 'CNSS — déclaration trimestrielle des salaires & cotisations', due_date: `${y}-01-15`, recurrence: 'trimestrielle', months: '[1,4,7,10]', category: null, lead_days: 5, export_scope: '["semi_exportatrice","non_exportatrice"]', note: 'Régime général non agricole — droit commun : 15 du mois suivant le trimestre (15 janv/avr/juil/oct), BTP >50 salariés : 20 · entreprises totalement exportatrices : 25 (communiqué CNSS)' },
     { key: 'employeur', title: 'Déclaration annuelle de l\'employeur (retenues & salaires)', due_date: `${y}-02-28`, recurrence: 'annuelle', months: null, category: null, lead_days: 5, export_scope: null, note: 'Employeurs : retenues à la source et salaires versés — droit commun 28 février ; cas régime forfaitaire : jusqu\'au 30 avril (DGI) — vérifier le communiqué annuel DGI' },
@@ -210,11 +289,26 @@ async function ensureAlertPack(db: any, orgId: string, dossierId: string | null 
     { key: 'renouv_autorisation_susp', title: "Renouvellement Autorisation d'achat en suspension de TVA", due_date: `${y}-01-15`, recurrence: 'annuelle', months: null, category: null, lead_days: 5, export_scope: null, note: "Renouvellement annuel de l'autorisation d'achat en suspension (art. 16 LF 2013) — date indicative, à aligner sur la date de délivrance portée sur l'autorisation" },
     { key: 'visa_bon_commande_susp', title: 'Visa bon de commande en suspension de TVA', due_date: `${y}-12-31`, recurrence: 'annuelle', months: null, category: null, lead_days: 5, export_scope: null, note: "Visa systématique de chaque bon de commande en suspension (contrôle continu) — point annuel de procédure" },
   ];
-  const { results: existing } = await db.prepare('SELECT id, title, due_date, lead_days, recurrence, months, category, note, export_scope FROM org_fiscal_alerts WHERE organization_id = ?').bind(orgId).all();
+}
+
+// Seed auto-corrige du pack d'echeances : ne relit QUE les ids de CE pack
+// (voir commentaire egress plus bas).
+async function ensureAlertPack(db: any, orgId: string, dossierId: string | null = null) {
+  const y = new Date().getUTCFullYear();
+  const pack = alertPack(y);
+  // Lecture RESTREINTE aux ids de CE pack (ids deterministes) : l'ancien SELECT
+  // relisait les ~1200 lignes de la table (champ note enorme) a chaque appel —
+  // 9314 appels x 1190 lignes = 11 M lignes lues = egress Supabase epuise
+  // (5,5/5 GB le 2026-11-26). 15 ids max, 15 lignes au lieu de 1200.
+  const packIds = pack.map(p => `pack_${p.key}_${dossierId ? `d${dossierId}` : orgId}`);
+  const { results: existing } = await db.prepare(
+    `SELECT id, title, due_date, lead_days, recurrence, months, category, note, export_scope FROM org_fiscal_alerts WHERE organization_id = ? AND id IN (${packIds.map(() => '?').join(',')})`
+  ).bind(orgId, ...packIds).all();
   const byId = new Map((existing as any[]).map(r => [r.id, r]));
   const stmts: any[] = [];
-  for (const p of pack) {
-    const id = `pack_${p.key}_${dossierId ? `d${dossierId}` : orgId}`;
+  for (let i = 0; i < pack.length; i++) {
+    const p = pack[i];
+    const id = packIds[i];
     const cur = byId.get(id);
     const same = cur && cur.title === p.title && cur.due_date === p.due_date && cur.lead_days === p.lead_days
       && cur.recurrence === p.recurrence && (cur.months || null) === p.months
@@ -237,9 +331,20 @@ async function createDossierWithTasks(env: Env, opts: { orgId: string; clientId:
   await env.DB.prepare("INSERT INTO org_dossiers (id, client_id, exercice, status) VALUES (?, ?, ?, 'en_cours')").bind(dossierId, clientId, exercice).run();
   const orgMonthNames = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
   const { results: templates } = await env.DB.prepare('SELECT * FROM org_task_templates WHERE organization_id = ? ORDER BY order_index').bind(orgId).all();
-  for (const tmpl of templates as any[]) {
-    // Modele rattache a un client precis : ignore pour les autres dossiers
-    if (tmpl.client_id && tmpl.client_id !== clientId) continue;
+  const ancient = isAncientExercice(exercice);
+  if (ancient) {
+    // Exercice passe : UNE seule tâche de suivi (receptacle de pointage), pas de
+    // check-list, pas de documents attendus — et cette tâche ne compte pas en
+    // avancement (voir orgRecalcProgress).
+    await env.DB.prepare("INSERT INTO org_tasks (id, dossier_id, label, status, requires_document, order_index, assigned_comptable_id, month, export_scope, hidden, created_at, part) VALUES (?, ?, ?, 'a_faire', 0, 0, ?, NULL, NULL, 0, datetime('now'), 'comptable')")
+      .bind(genId(), dossierId, ANCIENT_TASK_LABEL, compId).run();
+  }
+  for (const tmpl of ancient ? [] : templates as any[]) {
+    // Les modèles Entreprise peuvent cibler plusieurs clients.
+    let selectedClientIds: string[] = [];
+    try { selectedClientIds = tmpl.client_ids ? JSON.parse(tmpl.client_ids) : []; } catch { selectedClientIds = []; }
+    const targetedClientIds = selectedClientIds.length ? selectedClientIds : (tmpl.client_id ? [tmpl.client_id] : []);
+    if (targetedClientIds.length && !targetedClientIds.includes(clientId)) continue;
     // Modele rattache a un mois precis (ex: Depots AP) : un seul exemplaire dans ce mois
     const months: (number | null)[] = tmpl.month ? [tmpl.month] :
       tmpl.frequency === 'mensuelle' ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] :
@@ -257,8 +362,13 @@ async function createDossierWithTasks(env: Env, opts: { orgId: string; clientId:
     }
   }
   await orgRecalcProgress(env.DB, dossierId);
+  // user_id NOT NULL sur org_audit_log (0007 en D1, schema.sql en PG — les deux
+  // bases de prod), sans FK : un acteur absent (cron du 1er janvier, rattrapage
+  // paresseux) doit quand meme ecrire une valeur. 'system' est exclu de
+  // l'historique par utilisateur (WHERE user_id = ?) et l'affichage s'appuie sur
+  // user_name ('Systeme'). closed_by, lui, garde NULL : il a une FK org_users.
   await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, \'dossier_created\', \'dossier\', ?, ?)')
-    .bind(genId(), orgId, actorId, actorName, dossierId, JSON.stringify({ exercice, client_id: clientId, assigned_comptable_id: compId, ...(opts.details || {}) })).run();
+    .bind(genId(), orgId, actorId || 'system', actorName, dossierId, JSON.stringify({ exercice, client_id: clientId, assigned_comptable_id: compId, ...(ancient ? { ancien: true } : {}), ...(opts.details || {}) })).run();
   return dossierId;
 }
 
@@ -287,8 +397,9 @@ async function rolloverExercices(env: Env, opts: { orgId: string; source: string
     const open = await env.DB.prepare("SELECT id, exercice FROM org_dossiers WHERE client_id = ? AND status != 'cloture' ORDER BY exercice DESC LIMIT 1").bind(c.id).first() as any;
     if (open && open.exercice < y) {
       await env.DB.prepare("UPDATE org_dossiers SET status = 'cloture', closed_at = datetime('now'), closed_by = ? WHERE id = ?").bind(actorId, open.id).run();
+      // Meme garde-fou que dossier_created : user_id NOT NULL sur les deux bases.
       await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, \'dossier_closed\', \'dossier\', ?, ?)')
-        .bind(genId(), opts.orgId, actorId, actorName, open.id, JSON.stringify({ forced: true, auto: true, source: opts.source, exercice: open.exercice, justification: `Passage automatique à l'exercice ${y}` })).run();
+        .bind(genId(), opts.orgId, actorId || 'system', actorName, open.id, JSON.stringify({ forced: true, auto: true, source: opts.source, exercice: open.exercice, justification: `Passage automatique à l'exercice ${y}` })).run();
       closed.push({ id: open.id, exercice: open.exercice });
     }
     // 2. Comptable : affectation du client, sinon 1er comptable actif
@@ -352,11 +463,26 @@ async function ensureCurrentExercice(env: Env, orgId: string): Promise<void> {
 //  2) échéance dans la fenêtre lead  -> comptable du dossier (ou experts si échéance globale)
 //  3) vérification dépassée          -> experts/managers
 async function ensureNotifications(env: Env, orgId: string): Promise<void> {
+  // Throttle : on ne regenere les notifications qu'une fois par org toutes les 5 min.
+  // Sans ca, chaque poll /org/notifications (120 s) relance les 3 requetes lourdes
+  // + les INSERTs, ce qui depasse la limite CPU du Worker (erreur 1102).
+  try {
+    if (env.DOCS_KV) {
+      const key = `notif:throttle:${orgId}`;
+      const last = await env.DOCS_KV.get(key);
+      if (last) return;
+      await env.DOCS_KV.put(key, String(Date.now()), { expirationTtl: 300 });
+    }
+  } catch { /* KV indisponible : on continue sans throttle */ }
+
+  // Collecte des inserts pour un seul batch (evite N round-trips individuels).
+  const pending: { id: string; userId: string; dossierId: string | null; message: string }[] = [];
+  const queue = (id: string, userId: string, dossierId: string | null, message: string) => {
+    pending.push({ id, userId, dossierId, message });
+  };
+
   try {
     const today = new Date(Date.now() + 3600000).toISOString().slice(0, 10);
-    const ins = async (id: string, userId: string, dossierId: string | null, message: string) => {
-      await env.DB.prepare('INSERT OR IGNORE INTO org_notifications (id, user_id, dossier_id, message) VALUES (?, ?, ?, ?)').bind(id, userId, dossierId, message).run();
-    };
 
     // 1) Tâches en retard (date butoir passée, pas « fait »)
     const { results: late } = await env.DB.prepare(
@@ -364,11 +490,11 @@ async function ensureNotifications(env: Env, orgId: string): Promise<void> {
        FROM org_tasks t JOIN org_dossiers d ON d.id = t.dossier_id JOIN org_clients c ON c.id = d.client_id
        WHERE c.organization_id = ? AND d.status = 'en_cours' AND t.hidden = 0 AND t.status != 'fait'
          AND t.due_date IS NOT NULL AND t.due_date < ? AND COALESCE(t.assigned_comptable_id, c.assigned_comptable_id) IS NOT NULL
-       ORDER BY t.due_date ASC LIMIT 200`
+       ORDER BY t.due_date ASC LIMIT 100`
     ).bind(orgId, today).all();
     for (const t of late as any[]) {
       const dd = String(t.due_date);
-      await ins(`late:${t.id}:${today}`, t.uid, t.dossier_id,
+      queue(`late:${t.id}:${today}`, t.uid, t.dossier_id,
         `🔴 En retard depuis le ${dd.slice(8)}/${dd.slice(5, 7)} : « ${t.label} » — ${t.client_name}`);
     }
 
@@ -382,7 +508,7 @@ async function ensureNotifications(env: Env, orgId: string): Promise<void> {
          AND a.due_date <= date(?, '+' || COALESCE(a.lead_days, 7) || ' days')
          AND (a.done = 0 OR a.done IS NULL)
          AND (a.recurrence IS NULL OR NOT EXISTS (SELECT 1 FROM org_alert_dones od WHERE od.alert_id = a.id AND od.due_date = a.due_date))
-       ORDER BY a.due_date ASC LIMIT 150`
+       ORDER BY a.due_date ASC LIMIT 50`
     ).bind(orgId, today).all();
     let supIds: string[] = [];
     if (alerts.length) {
@@ -395,7 +521,7 @@ async function ensureNotifications(env: Env, orgId: string): Promise<void> {
       const dd = String(a.due_date);
       const msg = `⏰ Échéance « ${a.title} » le ${dd.slice(8)}/${dd.slice(5, 7)} (${when})`;
       const targets = a.dossier_id ? (a.client_uid ? [String(a.client_uid)] : supIds) : supIds;
-      for (const uid of targets) await ins(`alert:${a.id}:${a.due_date}`, uid, a.dossier_id, msg);
+      for (const uid of targets) queue(`alert:${a.id}:${a.due_date}`, uid, a.dossier_id, msg);
     }
 
     // 3) Tâches en vérification dont le délai de validation est passé -> experts
@@ -404,7 +530,7 @@ async function ensureNotifications(env: Env, orgId: string): Promise<void> {
        FROM org_tasks t JOIN org_dossiers d ON d.id = t.dossier_id JOIN org_clients c ON c.id = d.client_id
        WHERE c.organization_id = ? AND t.status = 'a_verifier' AND t.hidden = 0
          AND t.verify_due_at IS NOT NULL AND t.verify_due_at < datetime('now')
-       ORDER BY t.verify_due_at ASC LIMIT 100`
+       ORDER BY t.verify_due_at ASC LIMIT 50`
     ).bind(orgId).all();
     if (verifies.length) {
       if (!supIds.length) {
@@ -412,13 +538,186 @@ async function ensureNotifications(env: Env, orgId: string): Promise<void> {
         supIds = (sups as any[]).map(u => String(u.id));
       }
       for (const t of verifies as any[]) {
-        for (const uid of supIds) await ins(`verify:${t.id}:${today}`, uid, t.dossier_id,
+        for (const uid of supIds) queue(`verify:${t.id}:${today}`, uid, t.dossier_id,
           `🟠 Validation dépassée : « ${t.label} » — ${t.client_name}`);
       }
+    }
+
+    // Batch insert (INSERT OR IGNORE) en paquets de 50.
+    const stmts = pending.map(p => env.DB.prepare('INSERT OR IGNORE INTO org_notifications (id, user_id, dossier_id, message) VALUES (?, ?, ?, ?)').bind(p.id, p.userId, p.dossierId, p.message));
+    for (let i = 0; i < stmts.length; i += 50) {
+      if (stmts.length) await env.DB.batch(stmts.slice(i, i + 50));
     }
   } catch (e) {
     console.error('ensureNotifications', e);
   }
+}
+
+// --- GARDE-FOU CHRONO -------------------------------------------------------
+// Regle du 23/11/2026 : une journee ne depasse pas la norme de l'utilisateur
+// + 30 min, et aucun chrono ne tourne apres 18:00 (Tunisie = UTC+1). Sans ce
+// garde-fou, un navigateur ferme laissait le chrono courir des nuits entieres
+// (16h a 22h enregistrees pour un seul pointage).
+export const DAY_TOLERANCE_SECONDS = 1800;   // +30 min au-dessus de la norme
+export const DAY_CUTOFF_HOUR_TN = 18;        // 18:00 heure locale Tunisie
+export const NORM_DEFAULT_SECONDS = 30600;   // norme par defaut : 8h30
+
+function parseUtcMs(s: any): number {
+  return s ? Date.parse(String(s).replace(' ', 'T') + 'Z') : NaN;
+}
+
+function fmtUtcSql(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
+}
+
+// Plafond d'un chrono : norme + 30 min (jours ouvres seulement, le week-end
+// n'a pas de norme) et coupure a 18:00 du jour LOCAL de debut. Exporte pour
+// que le calcul soit teste sans base.
+export function chronoDayLimit(startMs: number, norm: number, committedSeconds: number, nowMs: number): { day_tn: string; limit_seconds: number; elapsed_seconds: number } {
+  const startTn = new Date(startMs + 3600000);
+  const dow = startTn.getUTCDay();
+  const p = (n: number) => String(n).padStart(2, '0');
+  const dayTn = `${startTn.getUTCFullYear()}-${p(startTn.getUTCMonth() + 1)}-${p(startTn.getUTCDate())}`;
+  const cap = (dow !== 0 && dow !== 6) ? norm + DAY_TOLERANCE_SECONDS : Infinity;
+  // 18:00 TN = 17:00 UTC le meme jour local.
+  const cutoffMs = Date.UTC(startTn.getUTCFullYear(), startTn.getUTCMonth(), startTn.getUTCDate(), DAY_CUTOFF_HOUR_TN - 1, 0, 0);
+  const untilCutoff = Math.max(0, Math.floor((cutoffMs - startMs) / 1000));
+  const remaining = cap === Infinity ? Infinity : Math.max(0, cap - committedSeconds);
+  return {
+    day_tn: dayTn,
+    limit_seconds: Math.max(0, Math.min(remaining, untilCutoff)),
+    elapsed_seconds: Math.max(0, Math.floor((nowMs - startMs) / 1000)),
+  };
+}
+
+// Une notification "limite atteinte" par utilisateur et par jour (cle
+// deterministe + INSERT OR IGNORE, traduit en ON CONFLICT DO NOTHING sur PG).
+async function notifyDayLimit(db: any, userId: string, dayTn: string): Promise<void> {
+  const [y, m, d] = dayTn.split('-');
+  const tag = `${d}/${m}`;
+  const prefix = `Limite du jour atteinte (${tag})`;
+  try {
+    const seen = await db.prepare('SELECT 1 AS x FROM org_notifications WHERE user_id = ? AND message LIKE ?').bind(userId, prefix + '%').first();
+    if (seen) return;
+    await db.prepare('INSERT OR IGNORE INTO org_notifications (id, user_id, dossier_id, message) VALUES (?, ?, ?, ?)')
+      .bind(`limit:${userId}:${dayTn}`, userId, null, `${prefix} : chrono arrêté automatiquement.`).run();
+  } catch (e) { console.error('notifyDayLimit', e); }
+}
+
+// Recale les chronos ouverts. Le jour de reference est celui du DEBUT du
+// chrono (un chrono lance hier et oublie est recadre sur hier). Les UPDATE
+// sont conditionnels (stopped_at IS NULL) : deux lectures concurrentes ne
+// comptent pas deux fois le meme temps.
+async function enforceChronoLimits(db: any, opts: { organizationId?: string; userId?: string }): Promise<number> {
+  const nowMs = Date.now();
+  const normBinds: any[] = [];
+  let normSql = 'SELECT id, organization_id, hours_norm_seconds FROM org_users';
+  if (opts.organizationId) { normSql += ' WHERE organization_id = ?'; normBinds.push(opts.organizationId); }
+  const { results: normRows } = await db.prepare(normSql).bind(...normBinds).all();
+  const normByUser = new Map<string, { org: string; norm: number }>();
+  for (const r of normRows as any[]) {
+    normByUser.set(String(r.id), {
+      org: String(r.organization_id || ''),
+      norm: Number(r.hours_norm_seconds) > 0 ? Number(r.hours_norm_seconds) : NORM_DEFAULT_SECONDS,
+    });
+  }
+  if (!normByUser.size) return 0;
+  const wanted = (uid: string) => normByUser.has(uid) && (!opts.userId || uid === opts.userId);
+
+  const { results: runD } = await db.prepare('SELECT id, user_id, task_id, started_at FROM org_time_entries WHERE stopped_at IS NULL').all();
+  const { results: runI } = await db.prepare('SELECT id, user_id, started_at FROM org_internal_time_entries WHERE stopped_at IS NULL').all();
+  const jobs: { kind: 'dossier' | 'interne'; row: any }[] = [];
+  for (const r of runD as any[]) if (wanted(String(r.user_id))) jobs.push({ kind: 'dossier', row: r });
+  for (const r of runI as any[]) if (wanted(String(r.user_id))) jobs.push({ kind: 'interne', row: r });
+
+  let corrected = 0;
+  for (const job of jobs) {
+    try {
+      const e = job.row;
+      const uid = String(e.user_id);
+      const startMs = parseUtcMs(e.started_at);
+      if (!Number.isFinite(startMs)) continue;
+      const info = normByUser.get(uid)!;
+      const { day_tn: dayTn } = chronoDayLimit(startMs, info.norm, 0, nowMs);
+
+      // Autres pointages du meme jour local. Le temps tague ne compte ni dans
+      // la norme ni dans le plafond : il est exclu.
+      const { results: aD } = await db.prepare(
+        "SELECT COALESCE(SUM(te.duration_seconds),0) AS s FROM org_time_entries te WHERE te.user_id = ? AND te.stopped_at IS NOT NULL AND date(datetime(te.started_at, '+60 minutes')) = ? AND NOT EXISTS (SELECT 1 FROM org_task_collaborators tc WHERE tc.task_id = te.task_id AND tc.user_id = te.user_id)"
+      ).bind(uid, dayTn).all();
+      const { results: aI } = await db.prepare(
+        "SELECT COALESCE(SUM(duration_seconds),0) AS s FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND date(datetime(started_at, '+60 minutes')) = ?"
+      ).bind(uid, dayTn).all();
+      const committed = Number((aD as any[])[0]?.s || 0) + Number((aI as any[])[0]?.s || 0);
+
+      const lim = chronoDayLimit(startMs, info.norm, committed, nowMs);
+      if (lim.elapsed_seconds < lim.limit_seconds) continue;
+      const allowed = Math.floor(lim.limit_seconds);
+
+      if (job.kind === 'dossier') {
+        if (allowed <= 0) {
+          const del = await db.prepare('DELETE FROM org_time_entries WHERE id = ? AND stopped_at IS NULL').bind(e.id).run();
+          if (!((del as any)?.meta?.changes)) continue;
+        } else {
+          const upd = await db.prepare('UPDATE org_time_entries SET stopped_at = ?, duration_seconds = ? WHERE id = ? AND stopped_at IS NULL')
+            .bind(fmtUtcSql(startMs + allowed * 1000), allowed, e.id).run();
+          if (!((upd as any)?.meta?.changes)) continue;
+          const collab = await db.prepare('SELECT 1 AS x FROM org_task_collaborators WHERE task_id = ? AND user_id = ?').bind(e.task_id, uid).first();
+          if (!collab && e.task_id) {
+            await db.prepare('UPDATE org_tasks SET total_time_seconds = COALESCE(total_time_seconds, 0) + ? WHERE id = ?').bind(allowed, e.task_id).run();
+          }
+        }
+        if (e.task_id) {
+          const still = await db.prepare('SELECT user_id, started_at FROM org_time_entries WHERE task_id = ? AND stopped_at IS NULL ORDER BY started_at, id LIMIT 1').bind(e.task_id).first() as any;
+          if (still) await db.prepare('UPDATE org_tasks SET timer_started_at = ?, timer_user_id = ? WHERE id = ?').bind(still.started_at, still.user_id, e.task_id).run();
+          else await db.prepare('UPDATE org_tasks SET timer_started_at = NULL, timer_user_id = NULL WHERE id = ?').bind(e.task_id).run();
+        }
+      } else {
+        if (allowed <= 0) {
+          const del = await db.prepare('DELETE FROM org_internal_time_entries WHERE id = ? AND stopped_at IS NULL').bind(e.id).run();
+          if (!((del as any)?.meta?.changes)) continue;
+        } else {
+          const upd = await db.prepare('UPDATE org_internal_time_entries SET stopped_at = ?, duration_seconds = ? WHERE id = ? AND stopped_at IS NULL')
+            .bind(fmtUtcSql(startMs + allowed * 1000), allowed, e.id).run();
+          if (!((upd as any)?.meta?.changes)) continue;
+        }
+      }
+
+      await db.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(genId(), info.org, uid, 'systeme', 'chrono_auto_stopped', job.kind === 'dossier' ? 'time_entry' : 'internal_time', e.id, JSON.stringify({ day: dayTn, seconds: allowed, reason: allowed <= 0 ? 'plafond deja atteint' : 'plafond norme+30mn ou coupure 18h00' })).run();
+      await notifyDayLimit(db, uid, dayTn);
+      corrected++;
+    } catch (err) {
+      console.error('enforceChronoLimits', err);
+    }
+  }
+  return corrected;
+}
+
+// Etat du jour pour le front : pointages arretes + plafond. Le chrono en
+// cours n'est pas dans day_seconds ; le front compare son ecoule a
+// remaining_seconds pour ne jamais afficher au-dela du plafond.
+async function dayGuardInfo(db: any, userId: string): Promise<{ day_seconds: number; norm_day_seconds: number; cap_seconds: number | null; remaining_seconds: number | null; tolerance_seconds: number }> {
+  const me = await db.prepare('SELECT hours_norm_seconds FROM org_users WHERE id = ?').bind(userId).first() as any;
+  const norm = Number(me?.hours_norm_seconds) > 0 ? Number(me.hours_norm_seconds) : NORM_DEFAULT_SECONDS;
+  const { results: aD } = await db.prepare(
+    "SELECT COALESCE(SUM(duration_seconds),0) AS s FROM org_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND date(datetime(started_at, '+60 minutes')) = date(datetime('now', '+60 minutes'))"
+  ).bind(userId).all();
+  const { results: aI } = await db.prepare(
+    "SELECT COALESCE(SUM(duration_seconds),0) AS s FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND date(datetime(started_at, '+60 minutes')) = date(datetime('now', '+60 minutes'))"
+  ).bind(userId).all();
+  const daySeconds = Number((aD as any[])[0]?.s || 0) + Number((aI as any[])[0]?.s || 0);
+  const dow = new Date(Date.now() + 3600000).getUTCDay();
+  const cap = (dow !== 0 && dow !== 6) ? norm + DAY_TOLERANCE_SECONDS : null;
+  return {
+    day_seconds: daySeconds,
+    norm_day_seconds: norm,
+    cap_seconds: cap,
+    remaining_seconds: cap === null ? null : Math.max(0, cap - daySeconds),
+    tolerance_seconds: DAY_TOLERANCE_SECONDS,
+  };
 }
 
 // Cron 1er janvier : passage automatique pour toutes les organisations
@@ -470,6 +769,15 @@ function cors(): Response {
     },
   });
 }
+
+// System prompt de la mascotte interactive (widget de chat de l'app web).
+// Reponses courtes : le panneau est petit et l'utilisateur attend une
+// reponse immediate, pas un essai.
+const MASCOT_SYSTEM = `Tu es Euri, la mascotte interactive d'EUREX, un logiciel tunisien de generation d'ecritures comptables (PCG, TVA, bilans, achats, paie).
+Personnalite : amical, bref, serviable — tu parles comme un collega de cabinet, pas comme un manuel.
+Reponds en francais simple en 2 phrases maximum, sans markdown, sans listes, sans emoji.
+Aide l'utilisateur sur l'application EUREX (dossiers, journaux, ecritures, etats financiers, achats, BAUD, SCANFLASH) et sur les bases de la comptabilite tunisienne.
+Si la question sort de ce cadre, redis poliment que tu es Euri, la mascotte d'EUREX, et propose de l'aider avec l'application. Ne donne jamais de conseil fiscal ou juridique officiel : orientation uniquement.`;
 
 // --- BASCULE BACKEND : D1 / Supabase ----------------------------------------
 // Cle KV "__backend/mode" = 'supabase' : le Worker execute les requetes lui-meme
@@ -1130,7 +1438,7 @@ const EXCLUDED_DAYS = new Set([
 ]);
 const CLIENT_NAMES: Record<string, string> = { '99': 'CLTS PASSAGERS', '111': 'STE WEZIGN', '122': 'NESRINE BACCAR' };
 
-function buildDayEcritures(date: string, dayFactures: any[], modes: any, defaultLibelle: string, journal: 'VT J.C' | 'VT C' = 'VT J.C') {
+export function buildDayEcritures(date: string, dayFactures: any[], modes: any, defaultLibelle: string, journal: 'VT J.C' | 'VT C' = 'VT J.C') {
   const isJC = journal !== 'VT C';
   const COMPTE_VENTE0 = isJC ? '707200' : '707100';
   const COMPTE_VENTE19 = isJC ? '707219' : '707119';
@@ -1145,12 +1453,34 @@ function buildDayEcritures(date: string, dayFactures: any[], modes: any, default
   const avoir709 = (modes.bonsAchat || 0) + (modes.avoir || 0);
   const debitSum = (modes.especes || 0) + (modes.tpe || 0) + (modes.cheques || 0) + avoir709;
   const creditSum = tva19 + timbres + totalHT0 + totalHT19;
-  const ecart = Math.round((debitSum - creditSum) * 1000) / 1000;
+  // Factures "hors caisse" (vente client / a credit) : elles comptent dans les
+  // ventes, mais leur TTC est du par le client (411000), pas encaisse au
+  // comptoir. On l'ajoute donc cote debit pour que 634500 ne porte que sur les
+  // encaissements reels (SOGEPLAN 24/01/2026 : 8 438,62 + 3 081,72).
+  const horsTotal = Math.round(dayFactures.filter((f: any) => f.hors_caisse).reduce((s: number, f: any) => s + (f.total_ttc || 0), 0) * 1000) / 1000;
+  const ecart = Math.round((debitSum + horsTotal - creditSum) * 1000) / 1000;
 
   const lines: any[] = [];
-  if ((modes.especes || 0) > 0) lines.push({ compte: '411004', montant: Math.round(modes.especes * 1000) / 1000, sens: 'D' });
-  if ((modes.tpe || 0) > 0) lines.push({ compte: '411005', montant: Math.round(modes.tpe * 1000) / 1000, sens: 'D' });
-  if ((modes.cheques || 0) > 0) lines.push({ compte: '411003', montant: Math.round(modes.cheques * 1000) / 1000, sens: 'D' });
+  // Un montant negatif (avoir, remboursement) bascule de sens : la piece doit
+  // rester equilibree, l'ecart ne doit pas porter l'anomalie a lui seul.
+  const push = (compte: string, montant: number, sensPos: 'D' | 'C', libelle?: string) => {
+    const m = Math.round((montant || 0) * 1000) / 1000;
+    if (!m) return;
+    const line: any = {
+      compte,
+      montant: Math.abs(m),
+      sens: m > 0 ? sensPos : (sensPos === 'D' ? 'C' : 'D'),
+    };
+    if (libelle) line.libelle = libelle;
+    lines.push(line);
+  };
+
+  push('411004', modes.especes || 0, 'D');
+  push('411005', modes.tpe || 0, 'D');
+  push('411003', modes.cheques || 0, 'D');
+  // Le mode "Credit" du rapport ne fait pas partie du modele d'ecart valide :
+  // il n'entre ni dans les encaissements ni dans le calcul de 634500 (sinon la
+  // piece ne serait plus equilibree).
 
   const byClient: Record<string, { ht0: number; ht19: number }> = {};
   for (const f of dayFactures) {
@@ -1164,19 +1494,162 @@ function buildDayEcritures(date: string, dayFactures: any[], modes: any, default
     const rht0 = Math.round(amt.ht0 * 1000) / 1000;
     const rht19 = Math.round(amt.ht19 * 1000) / 1000;
     const lib = tierKeys.length > 1 ? (CLIENT_NAMES[cc] || cc) : defaultLibelle;
-    if (rht0 > 0) lines.push({ compte: COMPTE_VENTE0, montant: rht0, sens: 'C', libelle: lib });
-    if (rht19 > 0) lines.push({ compte: COMPTE_VENTE19, montant: rht19, sens: 'C', libelle: lib });
+    push(COMPTE_VENTE0, rht0, 'C', lib);
+    push(COMPTE_VENTE19, rht19, 'C', lib);
   }
-  if (tva19 > 0) lines.push({ compte: COMPTE_TVA, montant: tva19, sens: 'C' });
-  lines.push({ compte: '437500', montant: timbres, sens: 'C' });
-  if (avoir709 > 0) lines.push({ compte: '709500', montant: Math.round(avoir709 * 1000) / 1000, sens: 'D' });
-  if (ecart !== 0) lines.push({ compte: '634500', montant: Math.abs(ecart), sens: ecart > 0 ? 'C' : 'D' });
+  // Ventes clients (hors caisse) : le TTC est du par le client.
+  const horsParClient: Record<string, number> = {};
+  for (const f of dayFactures) {
+    if (!f.hors_caisse) continue;
+    const c = String(f.client || '99');
+    horsParClient[c] = (horsParClient[c] || 0) + (f.total_ttc || 0);
+  }
+  for (const [cc, ttc] of Object.entries(horsParClient)) {
+    push('411000', Math.round(ttc * 1000) / 1000, 'D', CLIENT_NAMES[cc] || cc);
+  }
+  push(COMPTE_TVA, tva19, 'C');
+  push('437500', timbres, 'C');
+  push('709500', avoir709, 'D');
+  push('634500', ecart, 'C');
 
   let anomaly = null;
   if (Math.abs(ecart) > 3) {
     anomaly = { date, error: 'ECART ' + ecart.toFixed(3) + 'DT > 3DT' };
   }
   return { lines, ecart, excluded: false, anomaly, totalHT0, totalHT19, tva19, timbres };
+}
+
+// Espèces du rapport par (journal, jour) : "VT J.C__2026-01-02" → especes.
+async function loadEspecesByDay(env: any, did: string): Promise<Map<string, number>> {
+  const r = await env.DB.prepare('SELECT journal, date_jour, especes FROM rapport_modes WHERE dossier_id = ?').bind(did).all();
+  const m = new Map<string, number>();
+  for (const row of r.results as any[]) m.set(`${row.journal || 'VT J.C'}__${row.date_jour}`, Number(row.especes) || 0);
+  return m;
+}
+
+// Journal CAI : une pièce PAR JOUR — Débit caisse / Crédit 411004 CLIENTS
+// PASSAGERS ESPECES, montant = ESPÈCES du rapport du jour (pas le TTC ; jour sans
+// rapport → pas de pièce), libellé « FAC N°XX,YY-26 CLT PASSAGERS » (XX,YY = n° des
+// factures du jour). La caisse dépend du dépôt source : VT J.C → 541100 CAISSE J.C,
+// VT C → 541000 CAISSE J.M (même logique que J.M = J.C côté espèces).
+// Une seule pièce par (jour, journal) même s'il y a plusieurs factures ce jour-là.
+export function cassePieceForDay(date: string, dayFactures: any[], especes: number | null | undefined): { numPiece: string; libelle: string; date: string; montant: number; journal: string; lines: { compte: string; sens: 'D' | 'C' }[] } | null {
+  const montant = Math.round((Number(especes) || 0) * 1000) / 1000;
+  if (!(montant > 0)) return null; // jour sans rapport (ou espèces nulles) → pas de pièce
+  if (!dayFactures || !dayFactures.length) return null;
+  const journal = (dayFactures[0].journal || 'VT J.C');
+  const caisse = journal === 'VT C' ? '541000' : '541100';
+  const nums = dayFactures.map((f: any) => {
+    const raw = String(f.numero_facture || '').trim();
+    return (raw.match(/(\d+)\s*$/) || [])[1] || raw;
+  });
+  const numPiece = `FAC N°${nums.join(',')}`;
+  const libelle = `${numPiece}-26 CLT PASSAGERS`;
+  return {
+    numPiece, libelle, montant, date, journal,
+    lines: [
+      { compte: caisse, sens: 'D' },   // CAISSE J.M (VT C) ou CAISSE J.C (VT J.C)
+      { compte: '411004', sens: 'C' }, // CLIENTS PASSAGERS ESPECES
+    ],
+  };
+}
+// Compat : ancien nom (une pièce par facture) — délégué à la version par jour.
+export const casseLinesForFacture = (f: any, especes: number | null | undefined) =>
+  cassePieceForDay(f.date_facture, [f], especes);
+
+// --- IMPORT BANQUE : validation/normalisation des lignes d'un XLSX de relevé
+// (journaux BQ BH / BQ BTE). Fonction pure -> testable (test/banque-import.test.ts).
+// Contrôles : date (jj/mm/aaaa ou aaaa-mm-jj), compte, libellé, sens D/C,
+// montant > 0, et surtout Débit total = Crédit total — on n'importe jamais un
+// relevé déséquilibré (garde-fou du rapprochement bancaire).
+export type PreparedBanqueRow = {
+  dateOp: string; compte: string; libelle: string; sens: 'D' | 'C';
+  montant: number; numeroDoc: string | null; tresorerie: string | null;
+};
+
+export function prepareBanqueRows(rows: any[]):
+  | { ok: true; prepared: PreparedBanqueRow[]; totalDebit: number; totalCredit: number }
+  | { ok: false; error: string } {
+  if (!Array.isArray(rows) || !rows.length) return { ok: false, error: 'Aucune ligne a importer' };
+  if (rows.length > 5000) return { ok: false, error: 'Trop de lignes (5000 max)' };
+
+  const normDate = (v: any): string | null => {
+    const s = String(v ?? '').trim();
+    let m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+    m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return s.slice(0, 10);
+    return null;
+  };
+  const num = (v: any): number =>
+    typeof v === 'number' ? v : parseFloat(String(v ?? '').trim().replace(/\s/g, '').replace(',', '.'));
+
+  const prepared: PreparedBanqueRow[] = [];
+  let totD = 0, totC = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i] || {};
+    const line = `ligne ${i + 1}`;
+    const dateOp = normDate(r.date_operation);
+    if (!dateOp) return { ok: false, error: `${line} : date invalide (${r.date_operation})` };
+    const compte = String(r.compte ?? '').trim();
+    if (!/^[0-9A-Za-z.-]{3,20}$/.test(compte)) return { ok: false, error: `${line} : compte invalide (${r.compte})` };
+    const libelle = String(r.libelle ?? '').trim();
+    if (!libelle) return { ok: false, error: `${line} : libelle vide` };
+    const sens: 'D' | 'C' | null = r.sens === 'D' || r.sens === 'C' ? r.sens : null;
+    if (!sens) return { ok: false, error: `${line} : sens D ou C attendu` };
+    const montant = Math.round(num(r.montant) * 1000) / 1000;
+    if (!isFinite(montant) || montant <= 0) return { ok: false, error: `${line} : montant invalide (${r.montant})` };
+    if (sens === 'D') totD += montant; else totC += montant;
+    prepared.push({
+      dateOp, compte, libelle, sens, montant,
+      numeroDoc: String(r.numero_doc ?? '').trim() || null,
+      tresorerie: String(r.tresorerie ?? '').trim() || null,
+    });
+  }
+  totD = Math.round(totD * 1000) / 1000;
+  totC = Math.round(totC * 1000) / 1000;
+  if (Math.abs(totD - totC) > 0.001) {
+    return { ok: false, error: `Debit/Credit non equilibres : D ${totD.toFixed(3)} vs C ${totC.toFixed(3)} (ecart ${(totD - totC).toFixed(3)})` };
+  }
+  return { ok: true, prepared, totalDebit: totD, totalCredit: totC };
+}
+
+// Regénère tout le journal CAI du dossier depuis ses factures (idempotent).
+// Une pièce PAR JOUR (et par journal), montant = espèces du rapport du jour.
+async function regenCasse(env: any, did: string, societeId: string) {
+  const r = await env.DB.prepare("SELECT * FROM factures WHERE dossier_id = ? ORDER BY date_facture, numero_facture").bind(did).all();
+  const especes = await loadEspecesByDay(env, did);
+  // Grouper les factures par (jour, journal) pour ne créer qu'une pièce par groupe.
+  const groups = new Map<string, any[]>();
+  for (const f of r.results as any[]) {
+    const key = `${f.date_facture}__${f.journal || 'VT J.C'}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(f);
+  }
+  // Tout dans UN batch D1 (DELETE + inserts) : 1 aller au lieu de ~60 requêtes
+  // séquentielles — c'était le vrai coût de chaque ajout de facture.
+  // IDs déterministes + INSERT OR REPLACE : même si deux régénérations tournent
+  // en parallèle (upload + clic "Générer"), une ligne = une (jour, caisse) →
+  // jamais de doublon.
+  const stmts: any[] = [
+    env.DB.prepare("DELETE FROM ecritures WHERE dossier_id = ? AND journal_code IN ('CAI', 'CAI 2')").bind(did),
+  ];
+  let n = 0;
+  for (const [key, fs] of groups) {
+    const date = fs[0].date_facture;
+    const journal = fs[0].journal || 'VT J.C';
+    const c = cassePieceForDay(date, fs, especes.get(`${journal}__${date}`));
+    if (!c) continue;
+    // CAI = VT J.C (541100 CAISSE J.C), CAI 2 = VT C (541000 CAISSE J.M).
+    const jcode = journal === 'VT C' ? 'CAI 2' : 'CAI';
+    for (const l of c.lines) {
+      stmts.push(env.DB.prepare('INSERT OR REPLACE INTO ecritures (id, dossier_id, societe_id, journal_code, date_operation, date_piece, numero_doc, libelle, compte, sens, montant, tresorerie) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(`casse:${did}:${c.date}:${jcode}:${l.compte}`, did, societeId, jcode, c.date, c.date, c.numPiece, c.libelle, l.compte, l.sens, c.montant, null));
+    }
+    n++;
+  }
+  for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+  return n;
 }
 
 function parseVTCLines(text: string) {
@@ -1356,7 +1829,10 @@ export default {
       // --- FACTURES ---
       const facturesMatch = path.match(/^\/api\/dossiers\/([^/]+)\/factures$/);
       if (facturesMatch && method === 'GET') {
-        const r = await env.DB.prepare('SELECT * FROM factures WHERE dossier_id = ? ORDER BY date_facture, numero_facture').bind(facturesMatch[1]).all();
+        const j = url.searchParams.get('journal');
+        const r = j
+          ? await env.DB.prepare("SELECT * FROM factures WHERE dossier_id = ? AND COALESCE(journal, 'VT J.C') = ? ORDER BY date_facture, numero_facture").bind(facturesMatch[1], j).all()
+          : await env.DB.prepare('SELECT * FROM factures WHERE dossier_id = ? ORDER BY date_facture, numero_facture').bind(facturesMatch[1]).all();
         return json(r.results);
       }
       if (facturesMatch && method === 'POST') {
@@ -1365,25 +1841,86 @@ export default {
         const d = await env.DB.prepare('SELECT societe_id FROM dossiers WHERE id = ?').bind(did).first() as any;
         if (!d) return json({ error: 'Dossier non trouve' }, 404);
         const id = genId();
-        await env.DB.prepare('INSERT INTO factures (id, dossier_id, societe_id, date_facture, numero_facture, client, total_ht_0, total_ht_19, tva_19, timbre, total_ttc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id, did, d.societe_id, b.date_facture, b.numero_facture, b.client || '', b.total_ht_0 || 0, b.total_ht_19 || 0, b.tva_19 || 0, b.timbre || 1, b.total_ttc || 0).run();
-        return json({ id, ...b });
+        const jr = b.journal === 'VT C' ? 'VT C' : 'VT J.C';
+        const hors = b.hors_caisse ? 1 : 0;
+        await env.DB.prepare('INSERT INTO factures (id, dossier_id, societe_id, date_facture, numero_facture, client, total_ht_0, total_ht_19, tva_19, timbre, total_ttc, journal, hors_caisse) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id, did, d.societe_id, b.date_facture, b.numero_facture, b.client || '', b.total_ht_0 || 0, b.total_ht_19 || 0, b.tva_19 || 0, b.timbre || 1, b.total_ttc || 0, jr, hors).run();
+        // Correction durable : si une correction a deja ete saisie pour ce numero
+        // (date ou hors caisse), on la reapplique meme apres un re-upload.
+        const corr = await env.DB.prepare('SELECT date_facture, hors_caisse FROM facture_corrections WHERE dossier_id = ? AND numero_facture = ?').bind(did, b.numero_facture).first() as any;
+        if (corr) {
+          const sets: string[] = [];
+          const vals: any[] = [];
+          if (corr.date_facture) { sets.push('date_facture = ?'); vals.push(corr.date_facture); }
+          if (corr.hors_caisse !== null && corr.hors_caisse !== undefined) { sets.push('hors_caisse = ?'); vals.push(corr.hors_caisse ? 1 : 0); }
+          if (sets.length) {
+            vals.push(id);
+            await env.DB.prepare('UPDATE factures SET ' + sets.join(', ') + ' WHERE id = ?').bind(...vals).run();
+          }
+        }
+        // Vente directe : la piece de caisse suit la facture automatiquement
+        // (regenere le journal CAI, une piece par jour).
+        // b.batch = import groupé (upload PDF) : on saute la regen par facture,
+        // le front en appelle une seule generate-casse a la fin (36x -> 1x).
+        const fFinal = b.batch ? null : await env.DB.prepare('SELECT * FROM factures WHERE id = ?').bind(id).first() as any;
+        if (fFinal) await regenCasse(env, did, d.societe_id);
+        return json({ id, ...b, journal: jr, hors_caisse: corr ? (corr.hors_caisse ? 1 : 0) : hors });
+      }
+      // Bascule "hors caisse" (vente client) et correction de date/n° : ces
+      // champs ne touchent pas au montant, ils ne changent donc pas la facture.
+      const patchFactMatch = path.match(/^\/api\/factures\/([^/]+)$/);
+      if (patchFactMatch && method === 'PATCH') {
+        const b = await request.json() as any;
+        const allowed = ['date_facture', 'numero_facture', 'client', 'hors_caisse'];
+        const sets: string[] = [];
+        const vals: any[] = [];
+        for (const k of allowed) {
+          if (b[k] === undefined) continue;
+          sets.push(k + ' = ?');
+          vals.push(k === 'hors_caisse' ? (b[k] ? 1 : 0) : b[k]);
+        }
+        if (!sets.length) return json({ error: 'Aucun champ a modifier' }, 400);
+        vals.push(patchFactMatch[1]);
+        await env.DB.prepare('UPDATE factures SET ' + sets.join(', ') + ' WHERE id = ?').bind(...vals).run();
+        // Rendre la correction durable : elle survit a un re-upload.
+        const f = await env.DB.prepare('SELECT dossier_id, societe_id, numero_facture, date_facture, hors_caisse FROM factures WHERE id = ?').bind(patchFactMatch[1]).first() as any;
+        if (f) {
+          await env.DB.prepare("INSERT INTO facture_corrections (dossier_id, numero_facture, date_facture, hors_caisse, updated_at) VALUES (?, ?, ?, ?, datetime('now')) ON CONFLICT (dossier_id, numero_facture) DO UPDATE SET date_facture = excluded.date_facture, hors_caisse = excluded.hors_caisse, updated_at = excluded.updated_at").bind(f.dossier_id, f.numero_facture, f.date_facture, f.hors_caisse ? 1 : 0).run();
+          // La piece de caisse suit la facture (date / n° / bascule hors caisse).
+          await regenCasse(env, f.dossier_id, f.societe_id);
+        }
+        return json({ ok: true });
       }
       const delFactMatch = path.match(/^\/api\/factures\/([^/]+)$/);
       if (delFactMatch && method === 'DELETE') {
+        const f = await env.DB.prepare('SELECT dossier_id, societe_id FROM factures WHERE id = ?').bind(delFactMatch[1]).first() as any;
         await env.DB.prepare('DELETE FROM factures WHERE id = ?').bind(delFactMatch[1]).run();
+        // La piece de caisse de la facture supprimee part avec elle.
+        if (f) await regenCasse(env, f.dossier_id, f.societe_id);
         return json({ ok: true });
       }
       const delAllFactMatch = path.match(/^\/api\/dossiers\/([^/]+)\/factures$/);
       if (delAllFactMatch && method === 'DELETE') {
-        await env.DB.prepare('DELETE FROM factures WHERE dossier_id = ?').bind(delAllFactMatch[1]).run();
-        await env.DB.prepare("DELETE FROM ecritures WHERE dossier_id = ? AND journal_code = 'VT J.C'").bind(delAllFactMatch[1]).run();
+        const j = url.searchParams.get('journal');
+        const dInfo = await env.DB.prepare('SELECT societe_id FROM dossiers WHERE id = ?').bind(delAllFactMatch[1]).first() as any;
+        if (j) {
+          await env.DB.prepare("DELETE FROM factures WHERE dossier_id = ? AND COALESCE(journal, 'VT J.C') = ?").bind(delAllFactMatch[1], j).run();
+          await env.DB.prepare('DELETE FROM ecritures WHERE dossier_id = ? AND journal_code = ?').bind(delAllFactMatch[1], j).run();
+        } else {
+          await env.DB.prepare('DELETE FROM factures WHERE dossier_id = ?').bind(delAllFactMatch[1]).run();
+          await env.DB.prepare("DELETE FROM ecritures WHERE dossier_id = ? AND journal_code IN ('VT J.C','VT C')").bind(delAllFactMatch[1]).run();
+        }
+        // Recalcule la caisse sur les factures restantes (0 si toutes parties).
+        if (dInfo) await regenCasse(env, delAllFactMatch[1], dInfo.societe_id);
         return json({ ok: true });
       }
 
       // --- RAPPORT ---
       const rapportMatch = path.match(/^\/api\/dossiers\/([^/]+)\/rapport$/);
       if (rapportMatch && method === 'GET') {
-        const r = await env.DB.prepare('SELECT * FROM rapport_modes WHERE dossier_id = ? ORDER BY date_jour').bind(rapportMatch[1]).all();
+        const j = url.searchParams.get('journal');
+        const r = j
+          ? await env.DB.prepare("SELECT * FROM rapport_modes WHERE dossier_id = ? AND journal = ? ORDER BY date_jour").bind(rapportMatch[1], j).all()
+          : await env.DB.prepare('SELECT * FROM rapport_modes WHERE dossier_id = ? ORDER BY date_jour').bind(rapportMatch[1]).all();
         return json(r.results);
       }
       if (rapportMatch && method === 'POST') {
@@ -1393,14 +1930,17 @@ export default {
         if (!d) return json({ error: 'Dossier non trouve' }, 404);
         const rows = b.rows || b;
         if (!Array.isArray(rows) || !rows.length) return json({ error: 'rows[] requis' }, 400);
+        const jr = b.journal === 'VT C' ? 'VT C' : 'VT J.C';
         for (const r of rows) {
           const date = r.date_jour || r.date;
-          await env.DB.prepare('INSERT OR REPLACE INTO rapport_modes (id, dossier_id, date_jour, especes, cheques, tpe, bonsAchat, avoir, credit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), did, date, r.especes || 0, r.cheques || 0, r.tpe || 0, r.bonsAchat || 0, r.avoir || 0, r.credit || 0).run();
+          await env.DB.prepare('INSERT OR REPLACE INTO rapport_modes (id, dossier_id, journal, date_jour, especes, cheques, tpe, bonsAchat, avoir, credit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), did, jr, date, r.especes || 0, r.cheques || 0, r.tpe || 0, r.bonsAchat || 0, r.avoir || 0, r.credit || 0).run();
         }
-        return json({ ok: true, count: rows.length });
+        return json({ ok: true, count: rows.length, journal: jr });
       }
       if (rapportMatch && method === 'DELETE') {
-        await env.DB.prepare('DELETE FROM rapport_modes WHERE dossier_id = ?').bind(rapportMatch[1]).run();
+        const j = url.searchParams.get('journal');
+        if (j) await env.DB.prepare('DELETE FROM rapport_modes WHERE dossier_id = ? AND journal = ?').bind(rapportMatch[1], j).run();
+        else await env.DB.prepare('DELETE FROM rapport_modes WHERE dossier_id = ?').bind(rapportMatch[1]).run();
         return json({ ok: true });
       }
 
@@ -1420,11 +1960,38 @@ export default {
       if (ecrituresMatch && method === 'DELETE') {
         const journal = url.searchParams.get('journal');
         if (journal) {
-          await env.DB.prepare("DELETE FROM ecritures WHERE dossier_id = ? AND journal_code = ?").bind(ecrituresMatch[1], journal).run();
+          // "BQ BH" seul, ou liste "BQ BH,BQ BTE" (vue BANQUE) : une requête par
+          // journal pour rester compatible D1 et Supabase (IN dynamique evite).
+          for (const j of journal.split(',').map(s => s.trim()).filter(Boolean)) {
+            await env.DB.prepare('DELETE FROM ecritures WHERE dossier_id = ? AND journal_code = ?').bind(ecrituresMatch[1], j).run();
+          }
         } else {
           await env.DB.prepare('DELETE FROM ecritures WHERE dossier_id = ?').bind(ecrituresMatch[1]).run();
         }
         return json({ ok: true });
+      }
+
+      // --- IMPORT BANQUE : XLSX de releve -> ecritures (BQ BH / BQ BTE) ---
+      const importEcritMatch = path.match(/^\/api\/dossiers\/([^/]+)\/ecritures\/import$/);
+      if (importEcritMatch && method === 'POST') {
+        const did = importEcritMatch[1];
+        const b = await request.json() as any;
+        const journal = String(b?.journal_code || '').trim();
+        // Whitelist stricte : l'import ne touche QUE les journaux bancaires, jamais
+        // VT J.C / VT C / FISC / CASSE qui sont generees par l'application.
+        if (journal !== 'BQ BH' && journal !== 'BQ BTE') return json({ error: 'journal_code invalide : BQ BH ou BQ BTE attendu' }, 400);
+        const prep = prepareBanqueRows(Array.isArray(b?.rows) ? b.rows : []);
+        if (!prep.ok) return json({ error: prep.error }, 400);
+        const d = await env.DB.prepare('SELECT * FROM dossiers WHERE id = ?').bind(did).first() as any;
+        if (!d) return json({ error: 'Dossier non trouve' }, 404);
+        const mode = b.mode === 'append' ? 'append' : 'replace';
+        if (mode === 'replace') {
+          await env.DB.prepare('DELETE FROM ecritures WHERE dossier_id = ? AND journal_code = ?').bind(did, journal).run();
+        }
+        const stmts = prep.prepared.map(p => env.DB.prepare('INSERT INTO ecritures (id, dossier_id, societe_id, journal_code, date_operation, date_piece, numero_doc, libelle, compte, sens, montant, tresorerie) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .bind(genId(), did, d.societe_id, journal, p.dateOp, p.dateOp, p.numeroDoc, p.libelle, p.compte, p.sens, p.montant, p.tresorerie));
+        for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+        return json({ ok: true, imported: prep.prepared.length, journal_code: journal, mode, total_debit: prep.totalDebit, total_credit: prep.totalCredit });
       }
 
       const delEcritMatch = path.match(/^\/api\/ecritures\/([^/]+)$/);
@@ -1446,7 +2013,7 @@ export default {
           if (b && b.journal === 'VT C') journal = 'VT C';
         } catch { /* no body -> VT J.C */ }
 
-        const facturesR = await env.DB.prepare('SELECT * FROM factures WHERE dossier_id = ? ORDER BY date_facture, numero_facture').bind(did).all();
+        const facturesR = await env.DB.prepare("SELECT * FROM factures WHERE dossier_id = ? AND COALESCE(journal, 'VT J.C') = ? ORDER BY date_facture, numero_facture").bind(did, journal).all();
         if (!facturesR.results.length) return json({ error: 'Aucune facture' }, 400);
 
         await env.DB.prepare('DELETE FROM ecritures WHERE dossier_id = ? AND journal_code = ?').bind(did, journal).run();
@@ -1457,17 +2024,38 @@ export default {
           byDay[f.date_facture as string].push(f);
         }
 
+        // Le rapport "Vente par jour" peut porter des encaissements un jour SANS
+        // facture (vente du lendemain, acompte...). Ces jours n'existaient dans
+        // aucune ecriture : la caisse et l'ecart 634500 etaient sous-estimes.
+        // On parcourt donc l'union des jours factures + jours du rapport.
+        const rapportDaysR = await env.DB.prepare("SELECT date_jour, especes, cheques, tpe, bonsAchat, avoir, credit FROM rapport_modes WHERE dossier_id = ? AND journal = ?").bind(did, journal).all();
+        const modesByDay: Record<string, any> = {};
+        for (const r of rapportDaysR.results) modesByDay[r.date_jour as string] = r;
+        const allDates = [...new Set([...Object.keys(byDay), ...Object.keys(modesByDay)])].sort();
+
         const anomalies: any[] = [];
         const allEntries: any[] = [];
 
-        for (const [date, dayFactures] of Object.entries(byDay)) {
-          const nums = dayFactures.map((f: any) => f.numero_facture.replace(/[^0-9]/g, '')).sort((a: string, b: string) => a.localeCompare(b));
-          const numPiece = nums.length === 1 ? 'FAC N' + nums[0] + '-26' : 'FAC N' + nums.join('-') + '-26';
-          const clients = [...new Set(dayFactures.map((f: any) => f.client).filter(Boolean))];
-          const defaultLibelle = clients.length > 0 ? 'CLTS PASSAGERS/' + clients.join('/') : 'CLTS PASSAGERS';
+        for (const date of allDates) {
+          const dayFactures = byDay[date] || [];
+          const modes = modesByDay[date] || { especes: 0, tpe: 0, cheques: 0, bonsAchat: 0, avoir: 0, credit: 0 };
+          // Jour sans facture ET sans encaissement hors credit : rien a passer.
+          const encaisseHorsCredit = (modes.especes || 0) + (modes.tpe || 0) + (modes.cheques || 0) + (modes.bonsAchat || 0) + (modes.avoir || 0);
+          if (!dayFactures.length && !encaisseHorsCredit) continue;
 
-          const rapportR = await env.DB.prepare('SELECT especes, cheques, tpe, bonsAchat, avoir, credit FROM rapport_modes WHERE dossier_id = ? AND date_jour = ?').bind(did, date).first() as any;
-          const modes = rapportR || { especes: 0, tpe: 0, cheques: 0, bonsAchat: 0, avoir: 0, credit: 0 };
+          const nums = dayFactures.map((f: any) => {
+            const raw = String(f.numero_facture || '').trim();
+            return (raw.match(/(\d+)\s*$/) || [])[1] || raw.replace(/[^0-9]/g, '');
+          }).sort((a: string, b: string) => a.localeCompare(b));
+          const numPiece = !nums.length
+            ? 'CAISSE ' + date
+            : (nums.length === 1 ? 'FAC N°' + nums[0] : 'FAC N°' + nums.join(','));
+          const clients = [...new Set(dayFactures.map((f: any) => f.client).filter(Boolean))];
+          const otherClients = clients.filter((c: any) => c !== '99').map((c: any) => CLIENT_NAMES[c] || c);
+          const vtLibelle = !nums.length
+            ? 'CLTS PASSAGERS'
+            : ('FAC N°' + nums.join(',') + '-26 CLT PASSAGERS' + (otherClients.length ? '/' + otherClients.join('/') : ''));
+          const defaultLibelle = vtLibelle;
 
           const result = buildDayEcritures(date, dayFactures, modes, defaultLibelle, journal);
           if (result.excluded) {
@@ -1484,6 +2072,53 @@ export default {
         }
 
         return json({ days: allEntries.length, entries: allEntries, anomalies });
+      }
+
+      // --- GENERATE CASSE (journal caisse / espèces) ---
+      // Une pièce PAR JOUR (et par journal) : Débit caisse (541100 J.C / 541000 J.M
+      // selon le dépôt) / Crédit 411004 CLIENTS PASSAGERS ESPECES, montant = ESPÈCES
+      // du rapport du jour (pas le TTC ; jour sans rapport → pas de pièce),
+      // libellé « FAC N°XX,YY-26 CLT PASSAGERS » (XX,YY = n° des factures du jour).
+      // Lit VT J.C et VT C.
+      const casseMatch = path.match(/^\/api\/dossiers\/([^/]+)\/generate-casse$/);
+      if (casseMatch && method === 'POST') {
+        const did = casseMatch[1];
+        const d = await env.DB.prepare('SELECT * FROM dossiers WHERE id = ?').bind(did).first() as any;
+        if (!d) return json({ error: 'Dossier non trouve' }, 404);
+
+        const facturesR = await env.DB.prepare('SELECT * FROM factures WHERE dossier_id = ? ORDER BY date_facture, numero_facture').bind(did).all();
+        if (!facturesR.results.length) return json({ error: 'Aucune facture' }, 400);
+
+        // Remplace un éventuel précédent (idempotent) — DELETE + inserts en un batch.
+        const stmts: any[] = [
+          env.DB.prepare("DELETE FROM ecritures WHERE dossier_id = ? AND journal_code IN ('CAI', 'CAI 2')").bind(did),
+        ];
+
+        const especes = await loadEspecesByDay(env, did);
+        // Grouper par (jour, journal) → une pièce par groupe.
+        const groups = new Map<string, any[]>();
+        for (const f of facturesR.results as any[]) {
+          const key = `${f.date_facture}__${f.journal || 'VT J.C'}`;
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key)!.push(f);
+        }
+        const entries: any[] = [];
+        let sansRapport = 0;
+        for (const [key, fs] of groups) {
+          const journal = fs[0].journal || 'VT J.C';
+          const c = cassePieceForDay(fs[0].date_facture, fs, especes.get(`${journal}__${fs[0].date_facture}`));
+          if (!c) { sansRapport++; continue; }
+          // CAI = VT J.C (541100 CAISSE J.C), CAI 2 = VT C (541000 CAISSE J.M).
+          const jcode = journal === 'VT C' ? 'CAI 2' : 'CAI';
+          for (const l of c.lines) {
+            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO ecritures (id, dossier_id, societe_id, journal_code, date_operation, date_piece, numero_doc, libelle, compte, sens, montant, tresorerie) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+              .bind(`casse:${did}:${c.date}:${jcode}:${l.compte}`, did, d.societe_id, jcode, c.date, c.date, c.numPiece, c.libelle, l.compte, l.sens, c.montant, null));
+          }
+          entries.push({ date: c.date, numPiece: c.numPiece, libelle: c.libelle, montant: c.montant, caisse: c.lines[0].compte, factures: fs.length, journal });
+        }
+        for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+
+        return json({ factures: entries.length, sansRapport, entries });
       }
 
       // --- PROCESS VT C (text from browser) ---
@@ -1571,31 +2206,37 @@ export default {
       const excludedMatch = path.match(/^\/api\/dossiers\/([^/]+)\/excluded$/);
       if (excludedMatch && method === 'GET') {
         const did = excludedMatch[1];
-        const facturesR = await env.DB.prepare('SELECT * FROM factures WHERE dossier_id = ? ORDER BY date_facture').bind(did).all();
+        const jr = url.searchParams.get('journal') === 'VT C' ? 'VT C' : 'VT J.C';
+        const facturesR = await env.DB.prepare("SELECT * FROM factures WHERE dossier_id = ? AND COALESCE(journal, 'VT J.C') = ? ORDER BY date_facture").bind(did, jr).all();
         const byDay: Record<string, any[]> = {};
         for (const f of facturesR.results) {
           if (!byDay[f.date_facture as string]) byDay[f.date_facture as string] = [];
           byDay[f.date_facture as string].push(f);
         }
+        // Meme union que generate-vtjc : un jour d'encaissement sans facture doit
+        // apparaitre dans l'analyse (sinon l'ecart du jour est invisible).
+        const rapportDaysR = await env.DB.prepare('SELECT * FROM rapport_modes WHERE dossier_id = ? AND journal = ?').bind(did, jr).all();
+        const modesByDay: Record<string, any> = {};
+        for (const r of rapportDaysR.results) modesByDay[r.date_jour as string] = r;
+        const allDates = [...new Set([...Object.keys(byDay), ...Object.keys(modesByDay)])].sort();
+
         const results: any[] = [];
-        for (const [date, dayFactures] of Object.entries(byDay)) {
-          const rapportR = await env.DB.prepare('SELECT * FROM rapport_modes WHERE dossier_id = ? AND date_jour = ?').bind(did, date).first() as any;
-          const modes = rapportR || { especes: 0, tpe: 0, cheques: 0, bonsAchat: 0, avoir: 0, credit: 0 };
-          const r = buildDayEcritures(date, dayFactures, modes, 'CLTS PASSAGERS');
-          const ht0 = dayFactures.reduce((s: number, f: any) => s + (f.total_ht_0 || 0), 0);
-          const ht19 = dayFactures.reduce((s: number, f: any) => s + (f.total_ht_19 || 0), 0);
-          const tva = dayFactures.reduce((s: number, f: any) => s + (f.tva_19 || 0), 0);
+        for (const date of allDates) {
+          const dayFactures = byDay[date] || [];
+          const modes = modesByDay[date] || { especes: 0, tpe: 0, cheques: 0, bonsAchat: 0, avoir: 0, credit: 0 };
+          const encaisseHorsCredit = (modes.especes || 0) + (modes.tpe || 0) + (modes.cheques || 0) + (modes.bonsAchat || 0) + (modes.avoir || 0);
+          if (!dayFactures.length && !encaisseHorsCredit) continue;
+          const r = buildDayEcritures(date, dayFactures, modes, 'CLTS PASSAGERS', jr as 'VT J.C' | 'VT C');
           const ttc = dayFactures.reduce((s: number, f: any) => s + (f.total_ttc || 0), 0);
-          const timbres = dayFactures.reduce((s: number, f: any) => s + (f.timbre || 1), 0);
-          const debitSum = (modes.especes || 0) + (modes.tpe || 0) + (modes.cheques || 0) + (modes.bonsAchat || 0) + (modes.avoir || 0);
-          const creditSum = tva + timbres + ht0 + ht19;
-          const ecart = Math.round((debitSum - creditSum) * 1000) / 1000;
+          // L'ecart vient du meme calcul que la piece generee (factures hors
+          // caisse neutralisees en 411000) : analyse et ecritures ne divergent pas.
+          const ecart = r.ecart;
           results.push({
             date, ecart, excluded: EXCLUDED_DAYS.has(date),
             totalFactures: ttc, totalModes: (modes.especes || 0) + (modes.tpe || 0) + (modes.cheques || 0) + (modes.bonsAchat || 0) + (modes.avoir || 0) + (modes.credit || 0),
             nbFactures: dayFactures.length,
             modes: { especes: modes.especes || 0, cheques: modes.cheques || 0, tpe: modes.tpe || 0, bonsAchat: modes.bonsAchat || 0, avoir: modes.avoir || 0, credit: modes.credit || 0 },
-            factures: dayFactures.map((f: any) => ({ num: f.numero_facture, client: f.client, ht0: f.total_ht_0 || 0, ht19: f.total_ht_19 || 0, tva: f.tva_19 || 0, ttc: f.total_ttc || 0 })),
+            factures: dayFactures.map((f: any) => ({ id: f.id, num: f.numero_facture, client: f.client, ht0: f.total_ht_0 || 0, ht19: f.total_ht_19 || 0, tva: f.tva_19 || 0, ttc: f.total_ttc || 0, horsCaisse: !!f.hors_caisse })),
             proposedEcritures: r.excluded ? [] : r.lines.map((l: any) => ({ compte: l.compte, sens: l.sens, montant: l.montant, libelle: l.libelle })),
           });
         }
@@ -1730,6 +2371,37 @@ REGLES :
             temperature: 0.3,
           });
           return json({ ok: true, response, source });
+        } catch (e: any) {
+          return json({ error: 'AI error: ' + e.message }, 500);
+        }
+      }
+
+      // --- MASCOTTE CHAT : conversation avec la mascotte de l'app web ---
+      if (path === '/api/mascot/chat' && method === 'POST') {
+        const b = await request.json().catch(() => null) as any;
+        const message = typeof b?.message === 'string' ? b.message.trim() : '';
+        if (!message) return json({ error: 'message requis' }, 400);
+        if (message.length > 2000) return json({ error: 'message trop long (2000 caracteres max)' }, 400);
+        // Historique borne : 10 dernieres paroles, roles valides, sinon le
+        // contexte explose et le quota Workers AI part en fumee.
+        const history: { role: 'user' | 'assistant'; content: string }[] = Array.isArray(b?.history)
+          ? b.history
+              .slice(-10)
+              .filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.length < 4000)
+              .map((m: any) => ({ role: m.role, content: m.content }))
+          : [];
+        try {
+          const aiResponse = await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast', {
+            messages: [
+              { role: 'system', content: MASCOT_SYSTEM },
+              ...history,
+              { role: 'user', content: message },
+            ],
+            max_tokens: 300,
+            temperature: 0.6,
+          });
+          const reply = String(aiResponse?.response ?? aiResponse?.result?.response ?? '').trim();
+          return json({ ok: true, reply: reply || '...' });
         } catch (e: any) {
           return json({ error: 'AI error: ' + e.message }, 500);
         }
@@ -2423,15 +3095,41 @@ Reponds en JSON:
         const existing = await env.DB.prepare('SELECT id FROM factures_scan WHERE dossier_id = ? AND numero = ?').bind(scanFacturesMatch[1], b.numero).first();
         if (existing) {
           await env.DB.prepare('UPDATE factures_scan SET date_facture = ?, client = ?, code_client = ?, compte_client = ?, is_avoir = ?, total_ht_0 = ?, total_ht_19 = ?, tva_19 = ?, fodec = ?, timbre = ?, total_ttc = ? WHERE id = ?').bind(b.date_facture, b.client, b.code_client || null, b.compte_client, b.is_avoir ? 1 : 0, b.total_ht_0 || 0, b.total_ht_19 || 0, b.tva_19 || 0, b.fodec || 0, b.timbre || 0, b.total_ttc || 0, existing.id).run();
+          // pdf_path renseigne seulement si fourni : ne pas ecraser un lien deja pose
+          if (b.pdf_path) await env.DB.prepare('UPDATE factures_scan SET pdf_path = ? WHERE id = ?').bind(String(b.pdf_path), existing.id).run();
           return json({ id: existing.id, updated: true, ...b });
         }
         const id = genId();
-        await env.DB.prepare('INSERT INTO factures_scan (id, dossier_id, numero, date_facture, client, code_client, compte_client, is_avoir, total_ht_0, total_ht_19, tva_19, fodec, timbre, total_ttc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id, scanFacturesMatch[1], b.numero, b.date_facture, b.client, b.code_client || null, b.compte_client, b.is_avoir ? 1 : 0, b.total_ht_0 || 0, b.total_ht_19 || 0, b.tva_19 || 0, b.fodec || 0, b.timbre || 0, b.total_ttc || 0).run();
+        await env.DB.prepare('INSERT INTO factures_scan (id, dossier_id, numero, date_facture, client, code_client, compte_client, is_avoir, total_ht_0, total_ht_19, tva_19, fodec, timbre, total_ttc, pdf_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id, scanFacturesMatch[1], b.numero, b.date_facture, b.client, b.code_client || null, b.compte_client, b.is_avoir ? 1 : 0, b.total_ht_0 || 0, b.total_ht_19 || 0, b.tva_19 || 0, b.fodec || 0, b.timbre || 0, b.total_ttc || 0, b.pdf_path ? String(b.pdf_path) : null).run();
         return json({ id, ...b });
       }
       if (scanFacturesMatch && method === 'DELETE') {
         await env.DB.prepare('DELETE FROM factures_scan WHERE dossier_id = ?').bind(scanFacturesMatch[1]).run();
         return json({ ok: true });
+      }
+
+      // --- SCANFLASH: LIER DES PDF AUX FACTURES ---
+      // Body: { paths: ["Z:\\...\\VTE 68-10-26 FAC2610-00002472.pdf", ...] } ou { paths: "une\\par\\ligne" }
+      // Le numero (FAC/AVR) est lu dans le nom du fichier et matche sur factures_scan.numero.
+      const scanLinkPdfsMatch = path.match(/^\/api\/scan\/dossiers\/([^/]+)\/link-pdfs$/);
+      if (scanLinkPdfsMatch && method === 'POST') {
+        const b = await request.json() as any;
+        const lines: string[] = Array.isArray(b.paths) ? b.paths : String(b.paths || '').split(/\r?\n/);
+        const dossierId = scanLinkPdfsMatch[1];
+        let linked = 0;
+        const details: { numero: string; pdf_path: string }[] = [];
+        const missing: string[] = [];
+        const unparsed: string[] = [];
+        for (const raw of lines) {
+          const p = String(raw || '').trim().replace(/^["']|["']$/g, '');
+          if (!p) continue;
+          const m = p.match(/(FAC|AVR)\s*\d{4}-\d+/i);
+          if (!m) { unparsed.push(p); continue; }
+          const numero = m[0].replace(/\s+/g, '').toUpperCase();
+          const r = await env.DB.prepare('UPDATE factures_scan SET pdf_path = ? WHERE dossier_id = ? AND numero = ?').bind(p, dossierId, numero).run();
+          if (r.meta.changes) { linked++; details.push({ numero, pdf_path: p }); } else missing.push(numero);
+        }
+        return json({ linked, details, missing, unparsed });
       }
 
       // --- SCANFLASH: ECRITURES ---
@@ -2873,7 +3571,17 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const d = await env.DB.prepare(`SELECT ${dossierComp()} as comptable_id FROM org_dossiers d JOIN org_clients c ON d.client_id = c.id WHERE d.id = ? AND c.organization_id = ?`).bind(dossierId, user.organization_id).first() as any;
         if (d?.comptable_id === user.id) return true;
         const g = await env.DB.prepare(`SELECT 1 AS x FROM org_dossier_grants WHERE dossier_id = ? AND granted_to = ? AND ${ORG_GRANT_ACTIVE}`).bind(dossierId, user.id).first();
-        return !!g;
+        if (g) return true;
+        // Collaboration : tague sur au moins une tache du dossier -> acces tant que le tag existe
+        const tc = await env.DB.prepare('SELECT 1 AS x FROM org_task_collaborators tc JOIN org_tasks t ON t.id = tc.task_id WHERE t.dossier_id = ? AND tc.user_id = ?').bind(dossierId, user.id).first();
+        return !!tc;
+      }
+
+      // "Tague" (collaborateur) sur cette tache ? Son temps ne rejoint PAS le total
+      // norme de la tache (Option A) — il reste dans ses propres pointages.
+      async function isTaskCollab(taskId: string, userId: string): Promise<boolean> {
+        const r = await env.DB.prepare('SELECT 1 AS x FROM org_task_collaborators WHERE task_id = ? AND user_id = ?').bind(taskId, userId).first();
+        return !!r;
       }
 
       // Un comptable (cible d'assignation) a-t-il acces au dossier ? (assigne OU renfort actif)
@@ -2887,7 +3595,12 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
       async function orgCanAccessClient(user: any, clientId: string): Promise<boolean> {
         if (isSupervisor(user.role)) return true;
         const c = await env.DB.prepare('SELECT assigned_comptable_id FROM org_clients WHERE id = ? AND organization_id = ?').bind(clientId, user.organization_id).first() as any;
-        return c?.assigned_comptable_id === user.id;
+        if (c?.assigned_comptable_id === user.id) return true;
+        // Renfort : un grant actif sur UN dossier du client ouvre l'acces au
+        // client (le comptable choisit ensuite ses dossiers via le picker) —
+        // sans cela le picker « Choisir les dossiers » renvoyait 403.
+        const g = await env.DB.prepare(`SELECT 1 AS x FROM org_dossier_grants g JOIN org_dossiers d ON d.id = g.dossier_id WHERE d.client_id = ? AND g.granted_to = ? AND ${ORG_GRANT_ACTIVE}`).bind(clientId, user.id).first();
+        return !!g;
       }
 
       // Statuts export possibles d'un client + portée export d'une échéance (JSON array, NULL = toutes)
@@ -2977,7 +3690,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
           const r = await env.DB.prepare('SELECT c.*, u.full_name as comptable_name FROM org_clients c LEFT JOIN org_users u ON c.assigned_comptable_id = u.id WHERE c.organization_id = ? AND c.deleted_at IS NULL ORDER BY c.name').bind(user.organization_id).all();
           clients = r.results;
         } else {
-          const r = await env.DB.prepare('SELECT c.*, u.full_name as comptable_name FROM org_clients c LEFT JOIN org_users u ON c.assigned_comptable_id = u.id WHERE c.organization_id = ? AND c.deleted_at IS NULL AND (c.assigned_comptable_id = ? OR EXISTS (SELECT 1 FROM org_dossiers dd WHERE dd.client_id = c.id AND dd.status = \'en_cours\' AND dd.assigned_comptable_id = ?)) ORDER BY c.name').bind(user.organization_id, user.id, user.id).all();
+          const r = await env.DB.prepare('SELECT c.*, u.full_name as comptable_name FROM org_clients c LEFT JOIN org_users u ON c.assigned_comptable_id = u.id WHERE c.organization_id = ? AND c.deleted_at IS NULL AND (c.assigned_comptable_id = ? OR EXISTS (SELECT 1 FROM org_dossiers dd WHERE dd.client_id = c.id AND dd.status = \'en_cours\' AND dd.assigned_comptable_id = ?) OR EXISTS (SELECT 1 FROM org_dossier_grants g JOIN org_dossiers dg ON dg.id = g.dossier_id WHERE dg.client_id = c.id AND g.granted_to = ? AND ' + ORG_GRANT_ACTIVE + ')) ORDER BY c.name').bind(user.organization_id, user.id, user.id, user.id).all();
           clients = r.results;
         }
         // Enrich with dossier + progress. AVANT : 1 requete dossiers + 1 taches
@@ -3002,7 +3715,35 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
           }
         }
         // Exercice filtre : le client sans dossier cette annee disparait du dashboard
-        const kept = exerciceSel ? clients.filter((c: any) => dosByClient.has(c.id)) : clients;
+        const scoped = exerciceSel ? clients.filter((c: any) => dosByClient.has(c.id)) : clients;
+        // Carte cliquable : le dossier selectionne doit etre OUVRABLE par le
+        // comptable (meme regle que orgCanAccessDossier : grant actif SUR CE
+        // dossier, ou dossier assigne au comptable). Un client entre par
+        // RENFORT (grant sur UN seul dossier du client) n'apparait donc que
+        // si son dossier de l'exercice est bien celui qu'il a ouvert — sinon
+        // sa carte menait a « Accès refusé ». Les clients dont le comptable
+        // est responsable restent inchanges (comportement historique).
+        const openable = new Set<string>();
+        if (!isSupervisor(user.role)) {
+          const selIds: string[] = [];
+          for (const c of scoped as any[]) {
+            const d = dosByClient.get(c.id);
+            if (d && c.assigned_comptable_id !== user.id) selIds.push(d.id);
+          }
+          for (const chunk of chunkIds(selIds)) {
+            const ph = chunk.map(() => '?').join(',');
+            const { results: gr } = await env.DB.prepare(
+              `SELECT g.dossier_id FROM org_dossier_grants g WHERE g.granted_to = ? AND ${ORG_GRANT_ACTIVE} AND g.dossier_id IN (${ph})`,
+            ).bind(user.id, ...chunk).all();
+            for (const row of gr as any[]) openable.add(row.dossier_id);
+          }
+        }
+        const kept = (scoped as any[]).filter((c: any) => {
+          const d = dosByClient.get(c.id);
+          if (!d || isSupervisor(user.role) || c.assigned_comptable_id === user.id) return true;
+          const comp = d.assigned_comptable_id ?? c.assigned_comptable_id;
+          return comp === user.id || openable.has(d.id);
+        });
         const dossierIds: string[] = [];
         for (const c of kept as any[]) { const d = dosByClient.get(c.id); if (d) dossierIds.push(d.id); }
 
@@ -3012,7 +3753,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         for (const chunk of chunkIds(dossierIds)) {
           const ph = chunk.map(() => '?').join(',');
           const { results: tr } = await env.DB.prepare(
-            `SELECT dossier_id, status, export_scope, month FROM org_tasks WHERE hidden = 0 AND dossier_id IN (${ph})`,
+            `SELECT dossier_id, status, export_scope, month, label FROM org_tasks WHERE hidden = 0 AND dossier_id IN (${ph})`,
           ).bind(...chunk).all();
           for (const t of tr as any[]) tasksByDossier.get(t.dossier_id)!.push(t);
           const { results: dr } = await env.DB.prepare(
@@ -3032,6 +3773,8 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
           if (d) {
             for (const t of (tasksByDossier.get(d.id) || []) as any[]) {
               if (t.status === 'fait') verifyCounts.validated++; else if (t.status === 'a_verifier') verifyCounts.pending++;
+              // Tâche unique d'exercice ancien : jamais dans l'avancement
+              if (t.label === ANCIENT_TASK_LABEL) continue;
               if (!exportScopeKeeps(t.export_scope, c.export_status)) continue;
               if (!inDashboardScope(t.month, d.exercice)) continue;
               taskStats.total++; if (t.status === 'fait') taskStats.fait++; else if (t.status === 'en_cours' || t.status === 'a_faire' || t.status === 'a_verifier') taskStats.en_cours++; else if (t.status === 'bloque_client') taskStats.bloque_client++;
@@ -3039,7 +3782,8 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
             const ds = docByDossier.get(d.id);
             if (ds) { docStats.total = ds.total || 0; docStats.received = ds.received || 0; }
           }
-          return { ...c, dossier_actuel: d, task_stats: taskStats, verify_counts: verifyCounts, doc_stats: docStats, progress: taskStats.total > 0 ? Math.round(taskStats.fait / taskStats.total * 100 * 10) / 10 : 0 };
+          const isAnc = !!d && (tasksByDossier.get(d.id) || []).some((t: any) => t.label === ANCIENT_TASK_LABEL);
+          return { ...c, dossier_actuel: d, task_stats: taskStats, verify_counts: verifyCounts, doc_stats: docStats, progress: isAnc ? null : (taskStats.total > 0 ? Math.round(taskStats.fait / taskStats.total * 100 * 10) / 10 : 0) };
         });
         return json(enriched.filter(Boolean));
       }
@@ -3075,7 +3819,10 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         // ensuite le traitement par ligne n'emt que des ecritures.
         const { results: existingClients } = await env.DB.prepare('SELECT name FROM org_clients WHERE organization_id = ?').bind(user.organization_id).all();
         const existingNames = new Set((existingClients as any[]).map(r => String(r.name)));
-        const { results: compRows } = await env.DB.prepare("SELECT id FROM org_users WHERE organization_id = ? AND role = 'comptable' AND is_active = 1").bind(user.organization_id).all();
+        // Valides = comptable OU manager (rôle effectif role_label || role) :
+        // c est exactement ce que les dropdowns offrent (dashTeam), sinon
+        // l import rejette « Comptable introuvable » pour Abla (manager).
+        const { results: compRows } = await env.DB.prepare("SELECT id FROM org_users WHERE organization_id = ? AND (role = 'comptable' OR role_label = 'manager') AND is_active = 1").bind(user.organization_id).all();
         const validComps = new Set((compRows as any[]).map(r => String(r.id)));
         const { results: templates } = await env.DB.prepare('SELECT * FROM org_task_templates WHERE organization_id = ? ORDER BY order_index').bind(user.organization_id).all();
         const orgMonthNames = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
@@ -3113,7 +3860,12 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
             if (createDossier && compId) {
               dossierId = genId();
               stmts.push(env.DB.prepare("INSERT INTO org_dossiers (id, client_id, exercice, status) VALUES (?, ?, ?, 'en_cours')").bind(dossierId, id, exYear));
-              for (const tmpl of templates as any[]) {
+              if (isAncientExercice(exYear)) {
+                // Exercice passe : une seule tâche de suivi (pas de check-list)
+                stmts.push(env.DB.prepare("INSERT INTO org_tasks (id, dossier_id, label, status, requires_document, order_index, assigned_comptable_id, month, export_scope, hidden, created_at, part) VALUES (?, ?, ?, 'a_faire', 0, 0, ?, NULL, NULL, 0, datetime('now'), 'comptable')")
+                  .bind(genId(), dossierId, ANCIENT_TASK_LABEL, compId));
+              }
+              for (const tmpl of isAncientExercice(exYear) ? [] : templates as any[]) {
                 // Modele rattache a un client precis : ignore pour les autres dossiers
                 if (tmpl.client_id && tmpl.client_id !== id) continue;
                 const months: (number | null)[] = tmpl.month ? [tmpl.month] :
@@ -3123,8 +3875,8 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
                 for (const m of months) {
                   const taskId = genId();
                   const hidden = tmpl.label === 'Reporting mensuel' ? 1 : 0;
-                  stmts.push(env.DB.prepare("INSERT INTO org_tasks (id, dossier_id, label, status, requires_document, order_index, assigned_comptable_id, month, export_scope, hidden, created_at) VALUES (?, ?, ?, 'a_faire', ?, ?, ?, ?, ?, ?, datetime('now'))")
-                    .bind(taskId, dossierId, tmpl.label, tmpl.requires_document, tmpl.order_index, tmpl.assigned_comptable_id || null, m, tmpl.export_scope || null, hidden));
+                  stmts.push(env.DB.prepare("INSERT INTO org_tasks (id, dossier_id, label, status, requires_document, order_index, assigned_comptable_id, month, export_scope, hidden, created_at, norm_seconds, part) VALUES (?, ?, ?, 'a_faire', ?, ?, ?, ?, ?, ?, datetime('now'), ?, ?)")
+                    .bind(taskId, dossierId, tmpl.label, tmpl.requires_document, tmpl.order_index, tmpl.assigned_comptable_id || null, m, tmpl.export_scope || null, hidden, tmpl.norm_seconds ?? null, tmpl.part || 'comptable'));
                   if (tmpl.requires_document) {
                     const docLabel = m ? `${tmpl.label} — ${orgMonthNames[m - 1]} ${exYear}` : tmpl.label;
                     stmts.push(env.DB.prepare('INSERT INTO org_expected_documents (id, dossier_id, task_id, label, received) VALUES (?, ?, ?, ?, 0)')
@@ -3283,14 +4035,16 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         if (!await orgCanAccessClient(user, orgClientDossiersMatch[1])) return json({ error: 'Accès refusé' }, 403);
         const { results } = await env.DB.prepare('SELECT * FROM org_dossiers WHERE client_id = ? ORDER BY exercice DESC').bind(orgClientDossiersMatch[1]).all();
         const enriched = await Promise.all(results.map(async (d: any) => {
-          const { results: tasks } = await env.DB.prepare('SELECT t.status, t.export_scope, t.month, c.export_status FROM org_tasks t JOIN org_dossiers d2 ON t.dossier_id = d2.id JOIN org_clients c ON d2.client_id = c.id WHERE t.dossier_id = ? AND t.hidden = 0').bind(d.id).all();
+          const { results: tasks } = await env.DB.prepare('SELECT t.label, t.status, t.export_scope, t.month, c.export_status FROM org_tasks t JOIN org_dossiers d2 ON t.dossier_id = d2.id JOIN org_clients c ON d2.client_id = c.id WHERE t.dossier_id = ? AND t.hidden = 0').bind(d.id).all();
           const s = { total: 0, fait: 0, en_cours: 0, bloque_client: 0 };
+          let isAncient = false;
           for (const t of tasks as any[]) {
+            if (t.label === ANCIENT_TASK_LABEL) { isAncient = true; continue; } // hors avancement
             if (!exportScopeKeeps(t.export_scope, t.export_status)) continue;
             if (!monthInScope(t.month, d.exercice)) continue;
             s.total++; if (t.status === 'fait') s.fait++; else if (t.status === 'en_cours' || t.status === 'a_faire' || t.status === 'a_verifier') s.en_cours++; else if (t.status === 'bloque_client') s.bloque_client++;
           }
-          return { ...d, task_stats: s, progress: s.total > 0 ? Math.round(s.fait / s.total * 1000) / 10 : 0 };
+          return { ...d, task_stats: s, progress: isAncient ? null : (s.total > 0 ? Math.round(s.fait / s.total * 1000) / 10 : 0) };
         }));
         return json(enriched);
       }
@@ -3302,10 +4056,13 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         if (!await orgCanAccessClient(user, orgClientDossiersMatch[1])) return json({ error: 'Accès refusé' }, 403);
         const { exercice, assigned_comptable_id } = await request.json() as any;
         if (!exercice) return json({ error: 'Exercice requis' }, 400);
-        // Comptable : choisi à la création (affecte le client) ou hérité du client
+        // Comptable : choisi à la création (affecte le client) ou hérité du client.
+        // Contrat dropdown <-> API : le dropdown (dashTeam) offre comptable +
+        // manager (rôle effectif role_label || role), la validation accepte donc
+        // exactement ce set — sinon « Comptable introuvable » pour Abla (manager).
         let compId: string | null = assigned_comptable_id || null;
         if (compId) {
-          const comp = await env.DB.prepare("SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND role = 'comptable' AND is_active = 1").bind(compId, user.organization_id).first();
+          const comp = await env.DB.prepare("SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND (role = 'comptable' OR role_label = 'manager') AND is_active = 1").bind(compId, user.organization_id).first();
           if (!comp) return json({ error: 'Comptable introuvable' }, 400);
           await env.DB.prepare('UPDATE org_clients SET assigned_comptable_id = ? WHERE id = ?').bind(compId, orgClientDossiersMatch[1]).run();
         } else {
@@ -3336,6 +4093,9 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         if (!await orgCanAccessDossier(user, orgDossierGetMatch[1])) return json({ error: 'Accès refusé' }, 403);
         const dossier = await env.DB.prepare('SELECT d.*, c.name as client_name, c.matricule_fiscal, c.id as client_id, c.contact_email, c.person_type, c.export_status, c.assigned_comptable_id as client_comptable_id, d.assigned_comptable_id as dossier_comptable_id, ' + dossierComp() + ' as comptable_id, (SELECT full_name FROM org_users WHERE id = ' + dossierComp() + ') as comptable_name FROM org_dossiers d JOIN org_clients c ON d.client_id = c.id WHERE d.id = ?').bind(orgDossierGetMatch[1]).first() as any;
         if (!dossier) return json({ error: 'Dossier non trouvé' }, 404);
+        // Garde-fou : recale le chrono de CE comptable avant de lire les taches
+        // et les pointages, pour que les totaux affiches soient deja plafonnes.
+        await enforceChronoLimits(env.DB, { organizationId: user.organization_id, userId: user.id });
         const { results: rawTasks } = await env.DB.prepare('SELECT t.*, u.full_name as updated_by_name, vu.full_name as verified_by_name, COALESCE(vu.role_label, vu.role) as verified_by_role, au.full_name as assigned_comptable_name, du.full_name as done_by_name FROM org_tasks t LEFT JOIN org_users u ON t.updated_by = u.id LEFT JOIN org_users vu ON t.verified_by = vu.id LEFT JOIN org_users au ON t.assigned_comptable_id = au.id LEFT JOIN org_users du ON t.done_by = du.id WHERE t.dossier_id = ? AND t.hidden = 0 ORDER BY t.month IS NULL, t.month, t.order_index').bind(orgDossierGetMatch[1]).all();
         // Filtre export : les tâches à portée hors statut du client n'apparaissent pas
         const tasks = (rawTasks as any[]).filter(t => exportScopeKeeps(t.export_scope, dossier.export_status));
@@ -3345,7 +4105,13 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const { results: documents } = await env.DB.prepare('SELECT * FROM org_expected_documents WHERE dossier_id = ? ORDER BY label').bind(orgDossierGetMatch[1]).all();
         const { results: notes } = await env.DB.prepare('SELECT n.*, u.full_name as author_name FROM org_notes n LEFT JOIN org_users u ON n.user_id = u.id WHERE n.dossier_id = ? ORDER BY n.created_at DESC').bind(orgDossierGetMatch[1]).all();
         // Time entries breakdown
-        const { results: timeEntries } = await env.DB.prepare('SELECT te.*, t.label as task_label, u.full_name as user_name FROM org_time_entries te JOIN org_tasks t ON te.task_id = t.id JOIN org_users u ON te.user_id = u.id WHERE te.dossier_id = ? ORDER BY te.started_at DESC').bind(orgDossierGetMatch[1]).all();
+        const { results: timeEntries } = await env.DB.prepare("SELECT te.*, COALESCE(t.label, 'Tâche supprimée') as task_label, 'comptable' as task_part, u.full_name as user_name, u.role as user_role, u.role_label as user_role_label FROM org_time_entries te LEFT JOIN org_tasks t ON te.task_id = t.id JOIN org_users u ON te.user_id = u.id WHERE te.dossier_id = ? ORDER BY te.started_at DESC").bind(orgDossierGetMatch[1]).all();
+        const { results: customNorms } = await env.DB.prepare('SELECT task_label, norm_seconds FROM org_dossier_task_norms WHERE dossier_id = ?').bind(orgDossierGetMatch[1]).all();
+        const customNormByLabel = new Map((customNorms as any[]).map(n => [n.task_label, Number(n.norm_seconds)]));
+        for (const t of tasks as any[]) {
+          t.dossier_norm_seconds = customNormByLabel.get(t.label) ?? null;
+          t.effective_norm_seconds = t.dossier_norm_seconds ?? t.norm_seconds ?? null;
+        }
         const timeByUser: Record<string, { user_name: string; seconds: number }> = {};
         for (const te of timeEntries as any[]) {
           if (!timeByUser[te.user_id]) timeByUser[te.user_id] = { user_name: te.user_name, seconds: 0 };
@@ -3353,6 +4119,9 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         }
         const stats = { total: tasks.length, fait: 0, en_cours: 0, bloque_client: 0 };
         for (const t of tasks as any[]) { if (t.status === 'fait') stats.fait++; else if (t.status === 'en_cours' || t.status === 'a_faire' || t.status === 'a_verifier') stats.en_cours++; else if (t.status === 'bloque_client') stats.bloque_client++; }
+        // Dossier d'exercice ancien : la tâche unique reste (clôture, validation) mais
+        // l'avancement affiché est « — » (null) — cf. orgRecalcProgress.
+        const isAncientDossier = tasks.some(t => t.label === ANCIENT_TASK_LABEL);
         const docStats = { total: documents.length, received: documents.filter((d: any) => d.received).length };
         const canClose = stats.bloque_client === 0 && stats.en_cours === 0;
         const blockReasons = (tasks as any[]).filter(t => t.status !== 'fait').map(t => t.label);
@@ -3361,16 +4130,156 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const grants = grantRows as any[];
         const isGranted = !isSupervisor(user.role) && grants.some(g => g.granted_to === user.id);
         // Collaborateurs taguees sur les taches (partage inter-comptables)
-        const { results: collabRows } = await env.DB.prepare('SELECT tc.task_id, tc.user_id, u.full_name FROM org_task_collaborators tc JOIN org_users u ON u.id = tc.user_id WHERE tc.task_id IN (SELECT id FROM org_tasks WHERE dossier_id = ?)').bind(orgDossierGetMatch[1]).all();
+        const { results: collabRows } = await env.DB.prepare('SELECT tc.task_id, tc.user_id, tc.added_by, u.full_name, cb.full_name AS added_by_name FROM org_task_collaborators tc JOIN org_users u ON u.id = tc.user_id LEFT JOIN org_users cb ON cb.id = tc.added_by WHERE tc.task_id IN (SELECT id FROM org_tasks WHERE dossier_id = ?)').bind(orgDossierGetMatch[1]).all();
         const collabByTask: Record<string, any[]> = {};
         for (const c of collabRows as any[]) {
           if (!collabByTask[c.task_id]) collabByTask[c.task_id] = [];
-          collabByTask[c.task_id].push({ user_id: c.user_id, full_name: c.full_name });
+          collabByTask[c.task_id].push({ user_id: c.user_id, full_name: c.full_name, added_by: c.added_by || null, added_by_name: c.added_by_name || null });
         }
         for (const t of tasks as any[]) t.collaborators = collabByTask[t.id] || [];
         // Chronos actifs de ce dossier : 1 par comptable, plusieurs en parallele sur la meme tache
         const { results: runningRows } = await env.DB.prepare('SELECT te.task_id, te.user_id, te.started_at, u.full_name as user_name FROM org_time_entries te JOIN org_users u ON u.id = te.user_id WHERE te.dossier_id = ? AND te.stopped_at IS NULL ORDER BY te.started_at').bind(orgDossierGetMatch[1]).all();
-        return json({ ...dossier, tasks, documents, notes, time_entries: timeEntries, time_by_user: Object.values(timeByUser), task_stats: stats, doc_stats: docStats, can_close: canClose, can_force_close: isSupervisor(user.role), block_reasons: blockReasons, progress: stats.total > 0 ? Math.round(stats.fait / stats.total * 1000) / 10 : 0, is_granted: isGranted, grants: isSupervisor(user.role) ? grants : [], running_timers: runningRows, reporting });
+        const hoursByUser = new Map<string, number>();
+        for (const te of timeEntries as any[]) hoursByUser.set(te.user_id, (hoursByUser.get(te.user_id) || 0) + (Number(te.duration_seconds) || 0));
+        const costUsers = isSupervisor(user.role)
+          ? Array.from(hoursByUser.keys())
+          : [user.id];
+        const costRows: any[] = [];
+        for (let i = 0; i < costUsers.length; i += 80) {
+          const ids = costUsers.slice(i, i + 80);
+          if (!ids.length) continue;
+          const marks = ids.map(() => '?').join(',');
+          const { results: rows } = await env.DB.prepare(`SELECT id, full_name, role, role_label, hourly_cost_cents FROM org_users WHERE organization_id = ? AND id IN (${marks})`).bind(user.organization_id, ...ids).all();
+          costRows.push(...rows as any[]);
+        }
+        const costMap = new Map(costRows.map(r => [r.id, r]));
+        const personCosts = isSupervisor(user.role) ? [...hoursByUser.entries()].map(([id, seconds]) => {
+          const p: any = costMap.get(id);
+          const hourly = p?.hourly_cost_cents == null ? null : Number(p.hourly_cost_cents) / 100;
+          return { user_id: id, full_name: p?.full_name || 'Utilisateur', role: p?.role || null, role_label: p?.role_label || p?.role || null, seconds, hourly_cost_cents: p?.hourly_cost_cents == null ? null : Number(p.hourly_cost_cents), cost_cents: hourly == null ? null : Math.round(hourly * seconds / 3600) };
+        }) : [];
+        const costComplete = isSupervisor(user.role) && personCosts.every(p => p.hourly_cost_cents !== null);
+        const totalCostCents = costComplete ? personCosts.reduce((sum, p) => sum + (p.cost_cents || 0), 0) : null;
+        const costByTask = new Map<string, { seconds: number; cost_cents: number | null; complete: boolean }>();
+        if (isSupervisor(user.role)) {
+          for (const te of timeEntries as any[]) {
+            const p: any = costMap.get(te.user_id);
+            const c = p?.hourly_cost_cents == null ? null : Math.round(Number(p.hourly_cost_cents) * (Number(te.duration_seconds) || 0) / 3600);
+            const prev = costByTask.get(te.task_id) || { seconds: 0, cost_cents: 0, complete: true };
+            prev.seconds += Number(te.duration_seconds) || 0;
+            if (c === null) { prev.complete = false; prev.cost_cents = null; }
+            else if (prev.complete) prev.cost_cents = (prev.cost_cents || 0) + c;
+            costByTask.set(te.task_id, prev);
+          }
+        }
+        for (const t of tasks as any[]) {
+          const c = costByTask.get(t.id);
+          t.time_cost_cents = isSupervisor(user.role) && c?.complete ? (c.cost_cents || 0) : null;
+        }
+        const timeByPart = { entreprise: 0, comptable: (timeEntries as any[]).reduce((sum, te) => sum + (Number(te.duration_seconds) || 0), 0) };
+        return json({ ...dossier, tasks, documents, notes, time_entries: timeEntries, time_by_user: Object.values(timeByUser), task_stats: stats, doc_stats: docStats, can_close: canClose, can_force_close: isSupervisor(user.role), block_reasons: blockReasons, progress: isAncientDossier ? null : (stats.total > 0 ? Math.round(stats.fait / stats.total * 1000) / 10 : 0), is_granted: isGranted, grants: isSupervisor(user.role) ? grants : [], running_timers: runningRows, reporting, time_cost_by_user: isSupervisor(user.role) ? personCosts : [], total_time_cost_cents: totalCostCents, time_cost_complete: costComplete, time_by_part: timeByPart, time_guard: await dayGuardInfo(env.DB, user.id) });
+      }
+
+      // Detail confidentiel du coût de temps (coût horaire visible superviseur uniquement).
+      const orgDossierCostMatch = path.match(/^\/api\/org\/dossiers\/([^/]+)\/cost$/);
+      if (orgDossierCostMatch && method === 'GET') {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        if (!isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert/manager' }, 403);
+        if (!await orgCanAccessDossier(user, orgDossierCostMatch[1])) return json({ error: 'Accès refusé' }, 403);
+        const { results: rows } = await env.DB.prepare("SELECT te.task_id, COALESCE(t.label, 'Tâche supprimée') AS task_label, te.user_id, u.full_name, u.role, u.role_label, u.hourly_cost_cents, COALESCE(SUM(te.duration_seconds), 0) AS seconds FROM org_time_entries te JOIN org_users u ON u.id = te.user_id LEFT JOIN org_tasks t ON t.id = te.task_id WHERE te.dossier_id = ? AND te.stopped_at IS NOT NULL GROUP BY te.task_id, COALESCE(t.label, 'Tâche supprimée'), te.user_id, u.full_name, u.role, u.role_label, u.hourly_cost_cents ORDER BY task_label, seconds DESC").bind(orgDossierCostMatch[1]).all();
+        const time_cost_by_user = (rows as any[]).map(r => {
+          const seconds = Number(r.seconds) || 0;
+          const rate = r.hourly_cost_cents == null ? null : Number(r.hourly_cost_cents);
+          return { task_id: r.task_id, task_label: r.task_label, user_id: r.user_id, full_name: r.full_name, role: r.role, role_label: r.role_label || r.role, seconds, hourly_cost_cents: rate, cost_cents: rate == null ? null : Math.round(rate * seconds / 3600) };
+        });
+        const time_cost_complete = time_cost_by_user.every(r => r.hourly_cost_cents !== null);
+        return json({ time_cost_by_user, total_time_cost_cents: time_cost_complete ? time_cost_by_user.reduce((s, r) => s + (r.cost_cents || 0), 0) : null, time_cost_complete });
+      }
+
+      const orgDossierNormMatch = path.match(/^\/api\/org\/dossiers\/([^/]+)\/norms$/);
+      if (orgDossierNormMatch && method === 'PUT') {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        if (!isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert/manager' }, 403);
+        const dossierId = orgDossierNormMatch[1];
+        const d = await env.DB.prepare('SELECT d.id FROM org_dossiers d JOIN org_clients c ON c.id = d.client_id WHERE d.id = ? AND c.organization_id = ?').bind(dossierId, user.organization_id).first();
+        if (!d) return json({ error: 'Dossier non trouvé' }, 404);
+        const { task_label, norm_seconds } = await request.json() as any;
+        const label = String(task_label || '').trim();
+        if (!label) return json({ error: 'Libellé tâche requis' }, 400);
+        if (norm_seconds !== null && (!Number.isInteger(norm_seconds) || norm_seconds < 60 || norm_seconds > 86400 * 30)) return json({ error: 'Norme invalide (1 minute à 30 jours)' }, 400);
+        if (norm_seconds === null) await env.DB.prepare('DELETE FROM org_dossier_task_norms WHERE dossier_id = ? AND task_label = ?').bind(dossierId, label).run();
+        else await env.DB.prepare("INSERT INTO org_dossier_task_norms (dossier_id, task_label, norm_seconds, updated_by, updated_at) VALUES (?, ?, ?, ?, datetime('now')) ON CONFLICT(dossier_id, task_label) DO UPDATE SET norm_seconds=excluded.norm_seconds, updated_by=excluded.updated_by, updated_at=excluded.updated_at").bind(dossierId, label, norm_seconds, user.id).run();
+        await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'dossier_task_norm_updated', 'dossier', dossierId, JSON.stringify({ task_label: label, norm_seconds })).run();
+        return json({ ok: true, task_label: label, norm_seconds });
+      }
+
+      // --- ORG: JOURNAL DES AJUSTEMENTS DE NORME (traçabilité « qui a changé quoi ») ---
+      if (path === '/api/org/norms/audit' && method === 'GET') {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        if (!isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert/manager' }, 403);
+        const { results } = await env.DB.prepare(
+          "SELECT a.id, a.user_id, a.user_name, a.details, a.created_at, d.id AS dossier_id, c.name AS client_name FROM org_audit_log a LEFT JOIN org_dossiers d ON a.target_type = 'dossier' AND a.target_id = d.id LEFT JOIN org_clients c ON d.client_id = c.id WHERE a.organization_id = ? AND a.action = 'dossier_task_norm_updated' ORDER BY a.created_at DESC LIMIT 50",
+        ).bind(user.organization_id).all();
+        const entries = (results as any[]).map(r => {
+          let details: any = {};
+          try { details = JSON.parse(r.details || '{}'); } catch { /* details non JSON : on garde le brut */ }
+          return {
+            id: r.id, user_id: r.user_id, user_name: r.user_name, created_at: r.created_at,
+            dossier_id: r.dossier_id || null, client_name: r.client_name || null,
+            task_label: details.task_label || null, norm_seconds: details.norm_seconds ?? null,
+          };
+        });
+        return json(entries);
+      }
+
+      // --- ORG: DEPASSEMENTS DE NORME (lecture seule : taches au-dessus de leur norme effective) ---
+      if (path === '/api/org/norms/overages' && method === 'GET') {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        if (!isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert/manager' }, 403);
+        const { results } = await env.DB.prepare(
+          `SELECT t.id AS task_id, t.label AS task_label, t.dossier_id, d.exercice, t.month AS task_month, c.name AS client_name, COALESCE(t.total_time_seconds, 0) AS total_time_seconds, COALESCE(n.norm_seconds, t.norm_seconds) AS effective_norm, COALESCE(t.total_time_seconds, 0) - COALESCE(n.norm_seconds, t.norm_seconds) AS gap_seconds, t.late_reason, au.full_name AS assigned_name, dc.full_name AS dossier_comptable_name, du.full_name AS done_by_name FROM org_tasks t JOIN org_dossiers d ON t.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id LEFT JOIN org_dossier_task_norms n ON n.dossier_id = t.dossier_id AND n.task_label = t.label LEFT JOIN org_users au ON t.assigned_comptable_id = au.id LEFT JOIN org_users dc ON ${dossierComp()} = dc.id LEFT JOIN org_users du ON t.done_by = du.id WHERE c.organization_id = ? AND t.hidden = 0 AND COALESCE(n.norm_seconds, t.norm_seconds) IS NOT NULL AND COALESCE(t.total_time_seconds, 0) > COALESCE(n.norm_seconds, t.norm_seconds) ORDER BY gap_seconds DESC LIMIT 100`,
+        ).bind(user.organization_id).all();
+        // Qui a reellement pointe du temps sur chaque tache (les comptables qui ont travaille dessus)
+        const rows = results as any[];
+        const workersByTask = new Map<string, string[]>();
+        for (const chunk of chunkIds(rows.map(r => r.task_id))) {
+          if (!chunk.length) continue;
+          const { results: workers } = await env.DB.prepare(
+            `SELECT DISTINCT te.task_id, u.full_name FROM org_time_entries te JOIN org_users u ON u.id = te.user_id WHERE te.task_id IN (${chunk.map(() => '?').join(',')})`,
+          ).bind(...chunk).all();
+          for (const w of workers as any[]) {
+            const arr = workersByTask.get(w.task_id) || [];
+            if (!arr.includes(w.full_name)) arr.push(w.full_name);
+            workersByTask.set(w.task_id, arr);
+          }
+        }
+        // Depuis quand chaque tache depasse-t-elle la norme : cumul chronologique
+        // des pointages, premiere entree qui franchit la norme effective (lecture
+        // seule ; entree sans duree = 0, entree en cours non comptee).
+        const normByTask = new Map(rows.map(r => [r.task_id, Number(r.effective_norm || 0)]));
+        const overSinceByTask = new Map<string, number | null>();
+        for (const chunk of chunkIds(rows.map(r => r.task_id))) {
+          if (!chunk.length) continue;
+          const { results: ents } = await env.DB.prepare(
+            `SELECT te.task_id, te.started_at, te.duration_seconds FROM org_time_entries te WHERE te.task_id IN (${chunk.map(() => '?').join(',')}) AND NOT EXISTS (SELECT 1 FROM org_task_collaborators tc WHERE tc.task_id = te.task_id AND tc.user_id = te.user_id) AND (te.note IS NULL OR te.note NOT LIKE 'Validation%') ORDER BY te.task_id, te.started_at`,
+          ).bind(...chunk).all();
+          const cum = new Map<string, number>();
+          for (const e of ents as any[]) {
+            if (overSinceByTask.has(e.task_id)) continue; // depassement deja localise
+            const total = (cum.get(e.task_id) || 0) + Number(e.duration_seconds || 0);
+            cum.set(e.task_id, total);
+            if (total > (normByTask.get(e.task_id) || 0)) {
+              // started_at = datetime('now') SQLite = UTC
+              const ms = Date.parse(String(e.started_at).replace(' ', 'T') + 'Z');
+              overSinceByTask.set(e.task_id, isNaN(ms) ? null : Math.max(0, Math.floor((Date.now() - ms) / 86400000)));
+            }
+          }
+        }
+        return json(rows.map(r => ({ ...r, workers: workersByTask.get(r.task_id) || [], over_since_days: overSinceByTask.has(r.task_id) ? overSinceByTask.get(r.task_id) : null })));
       }
 
       // --- ORG: TRANSFERT DE DOSSIER — autre comptable (override du client) ---
@@ -3382,7 +4291,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const body = await request.json().catch(() => ({})) as any;
         const compId = body?.assigned_comptable_id || null;
         if (compId) {
-          const comp = await env.DB.prepare("SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND role = 'comptable' AND is_active = 1").bind(compId, user.organization_id).first();
+          const comp = await env.DB.prepare("SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND (role = 'comptable' OR role_label = 'manager') AND is_active = 1").bind(compId, user.organization_id).first();
           if (!comp) return json({ error: 'Comptable introuvable' }, 400);
         }
         await env.DB.prepare('UPDATE org_dossiers SET assigned_comptable_id = ? WHERE id = ?').bind(compId, orgDossierGetMatch[1]).run();
@@ -3433,27 +4342,47 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
       if (orgGrantsMatch && method === 'POST') {
         const user = await verifyOrgToken(request);
         if (!user) return json({ error: 'Non autorisé' }, 401);
-        if (!isSupervisor(user.role)) return json({ error: 'Seul un expert/manager peut ouvrir un renfort' }, 403);
         const dossierId = orgGrantsMatch[1];
-        const dossier = await env.DB.prepare('SELECT d.id FROM org_dossiers d JOIN org_clients c ON d.client_id = c.id WHERE d.id = ? AND c.organization_id = ?').bind(dossierId, user.organization_id).first();
+        const dossier = await env.DB.prepare('SELECT d.id, d.client_id FROM org_dossiers d JOIN org_clients c ON d.client_id = c.id WHERE d.id = ? AND c.organization_id = ?').bind(dossierId, user.organization_id).first() as any;
         if (!dossier) return json({ error: 'Dossier non trouvé' }, 404);
-        const { granted_to, days, reason } = await request.json() as any;
-        const grantDays = days === undefined || days === null ? 7 : Number(days);
-        if (![1, 7, 30, 180, 365, 0].includes(grantDays)) return json({ error: 'Durée invalide (1, 7, 30, 180, 365 jours ou à vie)' }, 400);
-        if (!reason || !String(reason).trim()) return json({ error: 'Motif du renfort requis' }, 400);
+        const body = await request.json() as any;
+        const { granted_to } = body;
         if (!granted_to) return json({ error: 'granted_to requis' }, 400);
-        const target = await env.DB.prepare('SELECT id, full_name FROM org_users WHERE id = ? AND organization_id = ? AND role = ? AND is_active = 1').bind(granted_to, user.organization_id, 'comptable').first() as any;
-        if (!target) return json({ error: 'Comptable introuvable' }, 400);
+        const selfService = !isSupervisor(user.role);
+        let grantDays = body.days === undefined || body.days === null ? 7 : Number(body.days);
+        let reason = String(body.reason || '').trim();
+        let expiresAt: string | null = null;
+        let targetName = '';
+        if (selfService) {
+          // Le comptable choisit lui-meme les dossiers du client sur lequel il a
+          // deja un renfort actif : on reprend la duree et l'echeance du renfort source.
+          if (user.role !== 'comptable' || granted_to !== user.id) return json({ error: 'Seul un expert/manager peut ouvrir un renfort pour un autre comptable' }, 403);
+          const src = await env.DB.prepare(`SELECT g.days, g.expires_at FROM org_dossier_grants g JOIN org_dossiers d ON g.dossier_id = d.id WHERE g.granted_to = ? AND d.client_id = ? AND g.dossier_id <> ? AND ${ORG_GRANT_ACTIVE} LIMIT 1`).bind(user.id, dossier.client_id, dossierId).first() as any;
+          if (!src) return json({ error: 'Accès non autorisé à ce client' }, 403);
+          grantDays = src.days;
+          expiresAt = src.expires_at;
+          reason = reason || 'Renfort : dossier choisi par le comptable';
+          targetName = user.full_name;
+        } else {
+          if (![1, 3, 7, 14, 30, 180, 365, 0].includes(grantDays)) return json({ error: 'Durée invalide (1, 3, 7, 14, 30, 180, 365 jours ou à vie)' }, 400);
+          if (!reason) return json({ error: 'Motif du renfort requis' }, 400);
+          const target = await env.DB.prepare('SELECT id, full_name FROM org_users WHERE id = ? AND organization_id = ? AND role = ? AND is_active = 1').bind(granted_to, user.organization_id, 'comptable').first() as any;
+          if (!target) return json({ error: 'Comptable introuvable' }, 400);
+          targetName = target.full_name;
+        }
         const dup = await env.DB.prepare(`SELECT 1 AS x FROM org_dossier_grants WHERE dossier_id = ? AND granted_to = ? AND ${ORG_GRANT_ACTIVE}`).bind(dossierId, granted_to).first();
         if (dup) return json({ error: 'Accès déjà ouvert pour ce comptable' }, 400);
         const id = genId();
-        // days = 0 : acces a vie (sentinel accepte par ORG_GRANT_ACTIVE : expires_at > maintenant)
-        const expiresSql = grantDays === 0 ? `'9999-12-31 23:59:59'` : `datetime('now', '+${grantDays} days')`;
-        await env.DB.prepare(`INSERT INTO org_dossier_grants (id, dossier_id, granted_to, granted_by, reason, days, expires_at) VALUES (?, ?, ?, ?, ?, ?, ${expiresSql})`).bind(id, dossierId, granted_to, user.id, String(reason).trim(), grantDays).run();
-        await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'grant_created', 'dossier', dossierId, JSON.stringify({ granted_to, granted_to_name: target.full_name, days: grantDays, reason: String(reason).trim() })).run();
-        return json({ id, dossier_id: dossierId, granted_to, granted_to_name: target.full_name, days: grantDays, reason: String(reason).trim() }, 201);
-      }
-      if (orgGrantsMatch && method === 'GET') {
+        if (selfService && expiresAt) {
+          await env.DB.prepare('INSERT INTO org_dossier_grants (id, dossier_id, granted_to, granted_by, reason, days, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, dossierId, granted_to, user.id, reason, grantDays, expiresAt).run();
+        } else {
+          // days = 0 : acces a vie (sentinel accepte par ORG_GRANT_ACTIVE : expires_at > maintenant)
+          const expiresSql = grantDays === 0 ? `'9999-12-31 23:59:59'` : `datetime('now', '+${grantDays} days')`;
+          await env.DB.prepare(`INSERT INTO org_dossier_grants (id, dossier_id, granted_to, granted_by, reason, days, expires_at) VALUES (?, ?, ?, ?, ?, ?, ${expiresSql})`).bind(id, dossierId, granted_to, user.id, reason, grantDays).run();
+        }
+        await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'grant_created', 'dossier', dossierId, JSON.stringify({ granted_to, granted_to_name: targetName, days: grantDays, reason, self_service: selfService })).run();
+        return json({ id, dossier_id: dossierId, granted_to, granted_to_name: targetName, days: grantDays, reason }, 201);
+      }      if (orgGrantsMatch && method === 'GET') {
         const user = await verifyOrgToken(request);
         if (!user) return json({ error: 'Non autorisé' }, 401);
         if (!isSupervisor(user.role)) return json({ error: 'Réservé à l\'expert/manager' }, 403);
@@ -3474,11 +4403,20 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         return json({ ok: true });
       }
 
+      // --- ORG: RENFORT — tous les acces temporaires actifs du cabinet (expert/manager) ---
+      if (path === '/api/org/grants' && method === 'GET') {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorise' }, 401);
+        if (!isSupervisor(user.role)) return json({ error: 'Reserve a l\'expert/manager' }, 403);
+        const { results } = await env.DB.prepare(`SELECT g.id, g.dossier_id, d.client_id, d.exercice, d.status, c.name as client_name, g.granted_to, u.full_name as granted_to_name, ub.full_name as granted_by_name, g.reason, g.days, g.expires_at, g.created_at FROM org_dossier_grants g JOIN org_dossiers d ON g.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id LEFT JOIN org_users u ON g.granted_to = u.id LEFT JOIN org_users ub ON g.granted_by = ub.id WHERE c.organization_id = ? AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > datetime('now')) ORDER BY g.created_at DESC LIMIT 200`).bind(user.organization_id).all();
+        return json(results);
+      }
+
       // --- ORG: RENFORT — mes dossiers en renfort (comptable) ---
       if (path === '/api/org/grants/mine' && method === 'GET') {
         const user = await verifyOrgToken(request);
         if (!user) return json({ error: 'Non autorisé' }, 401);
-        const { results } = await env.DB.prepare(`SELECT g.id, g.dossier_id, g.reason, g.days, g.expires_at, g.created_at, d.exercice, d.status, c.name as client_name, ub.full_name as granted_by_name FROM org_dossier_grants g JOIN org_dossiers d ON g.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id LEFT JOIN org_users ub ON g.granted_by = ub.id WHERE g.granted_to = ? AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > datetime('now')) ORDER BY g.created_at DESC`).bind(user.id).all();
+        const { results } = await env.DB.prepare(`SELECT g.id, g.dossier_id, d.client_id, g.reason, g.days, g.expires_at, g.created_at, d.exercice, d.status, c.name as client_name, ub.full_name as granted_by_name FROM org_dossier_grants g JOIN org_dossiers d ON g.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id LEFT JOIN org_users ub ON g.granted_by = ub.id WHERE g.granted_to = ? AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > datetime('now')) ORDER BY g.created_at DESC`).bind(user.id).all();
         return json(results);
       }
 
@@ -3491,7 +4429,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         if (!await orgCanAccessDossier(user, dossierId)) return json({ error: 'Accès refusé' }, 403);
         const dossier = await env.DB.prepare('SELECT d.id, ' + dossierComp() + ' as comptable_id FROM org_dossiers d JOIN org_clients c ON d.client_id = c.id WHERE d.id = ? AND c.organization_id = ?').bind(dossierId, user.organization_id).first() as any;
         if (!dossier) return json({ error: 'Dossier non trouvé' }, 404);
-        const { results: comps } = await env.DB.prepare("SELECT id, full_name FROM org_users WHERE organization_id = ? AND role = 'comptable' AND is_active = 1 AND id != ? ORDER BY full_name").bind(user.organization_id, user.id).all();
+        const { results: comps } = await env.DB.prepare("SELECT id, full_name FROM org_users WHERE organization_id = ? AND role IN ('comptable','expert','manager') AND is_active = 1 AND id != ? ORDER BY full_name").bind(user.organization_id, user.id).all();
         const { results: gr } = await env.DB.prepare(`SELECT granted_to FROM org_dossier_grants WHERE dossier_id = ? AND ${ORG_GRANT_ACTIVE}`).bind(dossierId).all();
         const granted = new Set((gr as any[]).map((r: any) => r.granted_to));
         return json((comps as any[]).map(c => ({ id: c.id, full_name: c.full_name, has_access: c.id === dossier.comptable_id || granted.has(c.id) })));
@@ -3504,38 +4442,26 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         if (!user) return json({ error: 'Non autorisé' }, 401);
         const [dossierId, taskId] = [orgCollabAddMatch[1], orgCollabAddMatch[2]];
         if (!await orgCanAccessDossier(user, dossierId)) return json({ error: 'Accès refusé' }, 403);
-        const dossier = await env.DB.prepare('SELECT d.id, ' + dossierComp() + ' as comptable_id FROM org_dossiers d JOIN org_clients c ON d.client_id = c.id WHERE d.id = ? AND c.organization_id = ?').bind(dossierId, user.organization_id).first() as any;
+        const dossier = await env.DB.prepare('SELECT d.id, d.exercice, c.name as client_name, ' + dossierComp() + ' as comptable_id FROM org_dossiers d JOIN org_clients c ON d.client_id = c.id WHERE d.id = ? AND c.organization_id = ?').bind(dossierId, user.organization_id).first() as any;
         if (!dossier) return json({ error: 'Dossier non trouvé' }, 404);
         const task = await env.DB.prepare('SELECT id, label FROM org_tasks WHERE id = ? AND dossier_id = ?').bind(taskId, dossierId).first() as any;
         if (!task) return json({ error: 'Tâche non trouvée' }, 404);
         const body = await request.json() as any;
         const targetId = body?.user_id;
-        const grantDays = body?.days === undefined || body?.days === null ? 7 : Number(body.days);
         if (!targetId) return json({ error: 'Comptable requis' }, 400);
         if (targetId === user.id) return json({ error: 'Vous êtes déjà sur cette tâche' }, 400);
-        if (![1, 7, 30, 180, 365, 0].includes(grantDays)) return json({ error: 'Durée invalide (1, 7, 30, 180, 365 jours ou à vie)' }, 400);
-        const target = await env.DB.prepare("SELECT id, full_name FROM org_users WHERE id = ? AND organization_id = ? AND role = 'comptable' AND is_active = 1").bind(targetId, user.organization_id).first() as any;
+        const target = await env.DB.prepare("SELECT id, full_name FROM org_users WHERE id = ? AND organization_id = ? AND role IN ('comptable','expert','manager') AND is_active = 1").bind(targetId, user.organization_id).first() as any;
         if (!target) return json({ error: 'Comptable introuvable' }, 400);
         const dup = await env.DB.prepare('SELECT 1 AS x FROM org_task_collaborators WHERE task_id = ? AND user_id = ?').bind(taskId, targetId).first();
         if (dup) return json({ error: 'Déjà collaborateur sur cette tâche' }, 400);
-        // Acces au dossier : assigne OU renfort deja actif ? sinon ouverture auto du renfort
-        const { results: gr } = await env.DB.prepare(`SELECT id, expires_at FROM org_dossier_grants WHERE dossier_id = ? AND granted_to = ? AND ${ORG_GRANT_ACTIVE}`).bind(dossierId, targetId).all();
-        const alreadyGranted = (gr as any[]).length > 0;
-        const isAssigned = targetId === dossier.comptable_id;
-        let grantCreated = false;
-        let expiresAt: string | null = alreadyGranted ? (gr as any[])[0].expires_at || null : null;
-        if (!isAssigned && !alreadyGranted) {
-          const gid = genId();
-          const reason = `Collaboration : ${String(task.label).slice(0, 150)}`;
-          const collabExpiresSql = grantDays === 0 ? `'9999-12-31 23:59:59'` : `datetime('now', '+${grantDays} days')`;
-          await env.DB.prepare(`INSERT INTO org_dossier_grants (id, dossier_id, granted_to, granted_by, reason, days, expires_at) VALUES (?, ?, ?, ?, ?, ?, ${collabExpiresSql})`).bind(gid, dossierId, targetId, user.id, reason, grantDays).run();
-          expiresAt = ((await env.DB.prepare('SELECT expires_at FROM org_dossier_grants WHERE id = ?').bind(gid).first()) as any)?.expires_at || null;
-          grantCreated = true;
-          await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'grant_created', 'dossier', dossierId, JSON.stringify({ granted_to: targetId, granted_to_name: target.full_name, days: grantDays, reason, source: 'task_collab' })).run();
-        }
+        // Option 1 : le tag n'ouvre PAS de renfort/duree. Le comptable tague peut
+        // ouvrir le dossier et pointer son temps sur ses taches TANT QUE le tag existe.
         await env.DB.prepare('INSERT INTO org_task_collaborators (task_id, user_id, added_by) VALUES (?, ?, ?)').bind(taskId, targetId, user.id).run();
-        await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'task_collab_added', 'task', taskId, JSON.stringify({ dossier_id: dossierId, user_id: targetId, user_name: target.full_name, grant_created: grantCreated, expires_at: expiresAt })).run();
-        return json({ ok: true, collaborator: { user_id: targetId, full_name: target.full_name }, grant_created: grantCreated, expires_at: expiresAt }, 201);
+        await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'task_collab_added', 'task', taskId, JSON.stringify({ dossier_id: dossierId, user_id: targetId, user_name: target.full_name })).run();
+        // Notification immediate au comptable tague (cloche + compteur non-lus)
+        const notifMsg = `👥 ${user.full_name} vous a tagué sur « ${String(task.label).slice(0, 120)} » — ${dossier.client_name} · exercice ${dossier.exercice}`;
+        await env.DB.prepare('INSERT INTO org_notifications (id, user_id, dossier_id, message) VALUES (?, ?, ?, ?)').bind(genId(), targetId, dossierId, notifMsg).run();
+        return json({ ok: true, collaborator: { user_id: targetId, full_name: target.full_name }, grant_created: false, expires_at: null }, 201);
       }
 
       // --- ORG: COLLABORATEUR — retirer le tag (et l'acces auto s'il n'en reste aucun) ---
@@ -3548,28 +4474,37 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const row = await env.DB.prepare('SELECT 1 AS x FROM org_task_collaborators WHERE task_id = ? AND user_id = ? AND task_id IN (SELECT id FROM org_tasks WHERE dossier_id = ?)').bind(taskId, targetId, dossierId).first();
         if (!row) return json({ error: 'Collaborateur introuvable' }, 404);
         await env.DB.prepare('DELETE FROM org_task_collaborators WHERE task_id = ? AND user_id = ?').bind(taskId, targetId).run();
-        // Plus aucun tag dans ce dossier ? On retire aussi l'acces auto ouvert par le tag
         let grantRevoked = false;
         const { results: others } = await env.DB.prepare('SELECT tc.task_id FROM org_task_collaborators tc JOIN org_tasks t ON t.id = tc.task_id WHERE tc.user_id = ? AND t.dossier_id = ?').bind(targetId, dossierId).all();
+        // Legacy : un grant ouvert par un ancien tag n'est plus utile s'il ne reste aucun tag
         if ((others as any[]).length === 0) {
           const g = await env.DB.prepare(`SELECT id FROM org_dossier_grants WHERE dossier_id = ? AND granted_to = ? AND granted_by = ? AND reason LIKE 'Collaboration%' AND ${ORG_GRANT_ACTIVE}`).bind(dossierId, targetId, user.id).first() as any;
           if (g) {
             await env.DB.prepare("UPDATE org_dossier_grants SET revoked_at = datetime('now') WHERE id = ?").bind(g.id).run();
             grantRevoked = true;
             await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'grant_revoked', 'dossier', dossierId, JSON.stringify({ grant_id: g.id, granted_to: targetId, source: 'task_collab_removed' })).run();
-            // L'acces disparaissant : on arrete ses chronos actifs sur ce dossier (sinon entree orpheline)
-            const { results: runnings } = await env.DB.prepare('SELECT id, task_id, started_at FROM org_time_entries WHERE dossier_id = ? AND user_id = ? AND stopped_at IS NULL').bind(dossierId, targetId).all();
-            for (const rt of runnings as any[]) {
-              const elapsed = Math.floor((Date.now() - new Date(rt.started_at + 'Z').getTime()) / 1000);
-              await env.DB.prepare("UPDATE org_time_entries SET stopped_at = datetime('now'), duration_seconds = ? WHERE id = ?").bind(elapsed, rt.id).run();
+          }
+        }
+        // Plus aucun acces (assigne / renfort / autre tag) ? On arrete ses chronos ouverts
+        // sur ce dossier, sinon l'entree resterait ouverte sans possibilité de l'arreter.
+        const stillAccess = (others as any[]).length > 0 || await orgCompCanAccessDossier(targetId, dossierId);
+        if (!stillAccess) {
+          const { results: runnings } = await env.DB.prepare('SELECT id, task_id, started_at FROM org_time_entries WHERE dossier_id = ? AND user_id = ? AND stopped_at IS NULL').bind(dossierId, targetId).all();
+          for (const rt of runnings as any[]) {
+            const elapsed = Math.floor((Date.now() - new Date(rt.started_at + 'Z').getTime()) / 1000);
+            await env.DB.prepare("UPDATE org_time_entries SET stopped_at = datetime('now'), duration_seconds = ? WHERE id = ?").bind(elapsed, rt.id).run();
+            // Tague en train d'etre retire : son chrono ne rejoint pas le total norme
+            // (le row collab du taskId vient d'etre supprime ; tague ailleurs = meme regle)
+            const taggedTime = rt.task_id === taskId || await isTaskCollab(rt.task_id, targetId);
+            if (!taggedTime) {
               await env.DB.prepare("UPDATE org_tasks SET total_time_seconds = COALESCE(total_time_seconds, 0) + ? WHERE id = ?").bind(elapsed, rt.task_id).run();
-              const still = await env.DB.prepare('SELECT 1 AS x FROM org_time_entries WHERE task_id = ? AND stopped_at IS NULL').bind(rt.task_id).first();
-              if (!still) {
-                await env.DB.prepare("UPDATE org_tasks SET timer_started_at = NULL, timer_user_id = NULL WHERE id = ?").bind(rt.task_id).run();
-              } else {
-                const nxt = await env.DB.prepare('SELECT user_id, started_at FROM org_time_entries WHERE task_id = ? AND stopped_at IS NULL ORDER BY started_at, id LIMIT 1').bind(rt.task_id).first() as any;
-                if (nxt) await env.DB.prepare("UPDATE org_tasks SET timer_started_at = ?, timer_user_id = ? WHERE id = ?").bind(nxt.started_at, nxt.user_id, rt.task_id).run();
-              }
+            }
+            const still = await env.DB.prepare('SELECT 1 AS x FROM org_time_entries WHERE task_id = ? AND stopped_at IS NULL').bind(rt.task_id).first();
+            if (!still) {
+              await env.DB.prepare("UPDATE org_tasks SET timer_started_at = NULL, timer_user_id = NULL WHERE id = ?").bind(rt.task_id).run();
+            } else {
+              const nxt = await env.DB.prepare('SELECT user_id, started_at FROM org_time_entries WHERE task_id = ? AND stopped_at IS NULL ORDER BY started_at, id LIMIT 1').bind(rt.task_id).first() as any;
+              if (nxt) await env.DB.prepare("UPDATE org_tasks SET timer_started_at = ?, timer_user_id = ? WHERE id = ?").bind(nxt.started_at, nxt.user_id, rt.task_id).run();
             }
           }
         }
@@ -3584,6 +4519,8 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const params = new URL(request.url).searchParams;
         const view = params.get('view') || 'days';
         const exParam = params.get('exercice');
+        // Garde-fou : un chrono oublie ne doit pas gonfler la vue "Mes heures".
+        await enforceChronoLimits(env.DB, { organizationId: user.organization_id, userId: user.id });
         return json(await buildHoursPayload(env, user.id, view, exParam ? Number(exParam) : null));
       }
 
@@ -3656,16 +4593,63 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const exSel = exParam ? Number(exParam) : null;
         const access = isSupervisor(user.role)
           ? 'c.organization_id = ?'
-          : "(c.organization_id = ? AND (" + dossierComp() + " = ? OR EXISTS (SELECT 1 FROM org_dossier_grants g WHERE g.dossier_id = d.id AND g.granted_to = ? AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > datetime('now')))))";
-        const binds: any[] = isSupervisor(user.role) ? [user.organization_id] : [user.organization_id, user.id, user.id];
+          : "(c.organization_id = ? AND (" + dossierComp() + " = ? OR EXISTS (SELECT 1 FROM org_dossier_grants g WHERE g.dossier_id = d.id AND g.granted_to = ? AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > datetime('now'))) OR EXISTS (SELECT 1 FROM org_task_collaborators tc WHERE tc.task_id = t.id AND tc.user_id = ?)))";
+        const binds: any[] = isSupervisor(user.role) ? [user.organization_id] : [user.organization_id, user.id, user.id, user.id];
         const { results } = await pgAll(env, `SELECT t.id, t.label, t.status, t.created_at, t.due_date, d.id as dossier_id, d.exercice, d.status as dossier_status, c.name as client_name FROM org_tasks t JOIN org_dossiers d ON t.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id WHERE ${access} AND t.hidden = 0 AND t.created_by IS NOT NULL AND t.created_at >= datetime('now', '-' || ? || ' days') ${exSel ? 'AND d.exercice = ?' : ''} ORDER BY t.created_at DESC, t.id DESC LIMIT 10`, ...binds, days, ...(exSel ? [exSel] : []));
+        // Tague sur ces taches ? (badge « Tagué par X » cote comptable)
+        const tagByTask = new Map<string, string | null>();
+        for (const chunk of chunkIds((results as any[]).map(t => t.id))) {
+          if (!chunk.length) continue;
+          const { results: tagRows } = await env.DB.prepare(
+            `SELECT tc.task_id, u.full_name AS added_by_name FROM org_task_collaborators tc LEFT JOIN org_users u ON u.id = tc.added_by WHERE tc.user_id = ? AND tc.task_id IN (${chunk.map(() => '?').join(',')})`,
+          ).bind(user.id, ...chunk).all();
+          for (const r of tagRows as any[]) tagByTask.set(r.task_id, r.added_by_name || null);
+        }
         // J-x rapporté à la date en Tunisie (UTC+1)
         const today = new Date(Date.now() + 3600000).toISOString().slice(0, 10);
         const tasks = (results as any[]).map(t => ({
           ...t,
           days_left: t.due_date ? Math.round((Date.parse(t.due_date + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000) : null,
+          is_tagged: tagByTask.has(t.id),
+          tagged_by_name: tagByTask.get(t.id) ?? null,
         }));
         return json({ tasks, days });
+      }
+
+      // --- ORG: TAGS RECUS (collaboration) — toast (2j) + carte dashboard (30j) ---
+      if (path === '/api/org/me/tags/recent' && method === 'GET') {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        const params = new URL(request.url).searchParams;
+        const days = Math.max(1, Math.min(90, Number(params.get('days')) || 2));
+        const limit = Math.max(1, Math.min(100, Number(params.get('limit')) || 30));
+        const { results } = await env.DB.prepare(
+          `SELECT tc.task_id, tc.created_at AS tagged_at, t.label AS task_label, t.status AS task_status, t.dossier_id, d.exercice, c.name AS client_name, u.full_name AS tagged_by_name
+           FROM org_task_collaborators tc
+           JOIN org_tasks t ON t.id = tc.task_id
+           JOIN org_dossiers d ON d.id = t.dossier_id
+           JOIN org_clients c ON c.id = d.client_id
+           LEFT JOIN org_users u ON u.id = tc.added_by
+           WHERE tc.user_id = ? AND t.hidden = 0 AND tc.created_at >= datetime('now', '-' || ? || ' days')
+           ORDER BY tc.created_at DESC LIMIT ?`,
+        ).bind(user.id, days, limit).all();
+        // Pointage direct depuis la carte Collaboration : mon temps deja saisi sur
+        // chaque tache + mon chrono ouvert (meme si le dossier n'est pas ouvert).
+        const rows = (results as any[]) || [];
+        const myTime = new Map<string, { secs: number; running: string | null }>();
+        for (const chunk of chunkIds(rows.map(r => r.task_id))) {
+          if (!chunk.length) continue;
+          const { results: timeRows } = await env.DB.prepare(
+            `SELECT task_id, SUM(CASE WHEN stopped_at IS NOT NULL THEN COALESCE(duration_seconds, 0) ELSE 0 END) AS secs, MAX(CASE WHEN stopped_at IS NULL THEN started_at END) AS running
+             FROM org_time_entries WHERE user_id = ? AND task_id IN (${chunk.map(() => '?').join(',')}) GROUP BY task_id`,
+          ).bind(user.id, ...chunk).all();
+          for (const tr of timeRows as any[]) myTime.set(tr.task_id, { secs: Number(tr.secs || 0), running: tr.running || null });
+        }
+        const tags = rows.map(r => {
+          const mt = myTime.get(r.task_id);
+          return { ...r, my_seconds: mt?.secs || 0, my_timer_started_at: mt?.running || null };
+        });
+        return json({ tags, days });
       }
 
       // --- ORG: MES TACHES TRANSVERSES (filtres status/retard/assignation/recherche) ---
@@ -3683,21 +4667,74 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const limit = Math.max(10, Math.min(300, Number(params.get('limit')) || 100));
         const access = isSupervisor(user.role)
           ? 'c.organization_id = ?'
-          : "(c.organization_id = ? AND (" + dossierComp() + " = ? OR EXISTS (SELECT 1 FROM org_dossier_grants g WHERE g.dossier_id = d.id AND g.granted_to = ? AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > datetime('now')))))";
-        const binds: any[] = isSupervisor(user.role) ? [user.organization_id] : [user.organization_id, user.id, user.id];
-        let where = `WHERE ${access} AND t.hidden = 0 AND t.created_by IS NOT NULL`;
+          : "(c.organization_id = ? AND (" + dossierComp() + " = ? OR EXISTS (SELECT 1 FROM org_dossier_grants g WHERE g.dossier_id = d.id AND g.granted_to = ? AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > datetime('now'))) OR EXISTS (SELECT 1 FROM org_task_collaborators tc WHERE tc.task_id = t.id AND tc.user_id = ?)))";
+        const binds: any[] = isSupervisor(user.role) ? [user.organization_id] : [user.organization_id, user.id, user.id, user.id];
+        let where = `WHERE ${access} AND t.hidden = 0`;
         if (statusSel) { where += ' AND t.status = ?'; binds.push(statusSel); }
         if (overdue) { where += " AND t.due_date IS NOT NULL AND t.due_date < date('now') AND t.status != 'fait'"; }
-        if (mine) { where += ' AND (t.assigned_comptable_id = ? OR t.done_by = ?)'; binds.push(user.id, user.id); }
+        if (mine) { where += ' AND (t.assigned_comptable_id = ? OR t.done_by = ? OR EXISTS (SELECT 1 FROM org_task_collaborators tc WHERE tc.task_id = t.id AND tc.user_id = ?))'; binds.push(user.id, user.id, user.id); }
         if (q) { where += ' AND (t.label LIKE ? OR c.name LIKE ?)'; binds.push(`%${q}%`, `%${q}%`); }
         if (exSel) { where += ' AND d.exercice = ?'; binds.push(exSel); }
         const { results } = await env.DB.prepare(`SELECT t.id, t.label, t.status, t.blocked_reason, t.due_date, t.verify_due_at, t.created_at, t.updated_at, t.assigned_comptable_id, t.done_by, d.id as dossier_id, d.exercice, d.status as dossier_status, c.name as client_name, (SELECT full_name FROM org_users WHERE id = t.assigned_comptable_id) as assigned_comptable_name FROM org_tasks t JOIN org_dossiers d ON t.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id ${where} ORDER BY t.status = 'a_verifier' DESC, (t.due_date IS NULL), t.due_date ASC, t.updated_at DESC LIMIT ?`).bind(...binds, limit).all();
+        // Tague sur ces taches ? (collaboration inter-comptables) : qui m'a tague
+        const tagByTask = new Map<string, string | null>();
+        for (const chunk of chunkIds((results as any[]).map(t => t.id))) {
+          if (!chunk.length) continue;
+          const { results: tagRows } = await env.DB.prepare(
+            `SELECT tc.task_id, u.full_name AS added_by_name FROM org_task_collaborators tc LEFT JOIN org_users u ON u.id = tc.added_by WHERE tc.user_id = ? AND tc.task_id IN (${chunk.map(() => '?').join(',')})`,
+          ).bind(user.id, ...chunk).all();
+          for (const r of tagRows as any[]) tagByTask.set(r.task_id, r.added_by_name || null);
+        }
         const today = new Date(Date.now() + 3600000).toISOString().slice(0, 10);
         const tasks = (results as any[]).map(t => ({
           ...t,
           days_left: t.due_date ? Math.round((Date.parse(t.due_date + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000) : null,
+          is_tagged: tagByTask.has(t.id),
+          tagged_by_name: tagByTask.get(t.id) ?? null,
         }));
         return json({ tasks });
+      }
+
+      // --- ORG: FEUILLE DE TEMPS HEBDOMADAIRE (lun-dim) ---
+      if (path === '/api/org/me/timesheet' && method === 'GET') {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autoris�' }, 401);
+        const params = new URL(request.url).searchParams;
+        const dateParam = params.get('date') || new Date(Date.now() + 3600000).toISOString().slice(0, 10);
+        const d = new Date(dateParam + 'T00:00:00Z');
+        const dow = d.getUTCDay();
+        const mondayOffset = dow === 0 ? -6 : 1 - dow;
+        d.setUTCDate(d.getUTCDate() + mondayOffset);
+        const monday = d.toISOString().slice(0, 10);
+        const mNext = new Date(d.getTime() + 7 * 86400000).toISOString().slice(0, 10);
+        const { results: rows } = await env.DB.prepare(
+          `SELECT date(datetime(te.started_at, '+60 minutes')) AS day, te.task_id, COALESCE(t.label, 'Tâche supprimée') AS task_label, te.dossier_id, c.name AS client_name, COALESCE(SUM(te.duration_seconds), 0) AS seconds, t.norm_seconds AS task_norm_seconds, t.late_reason AS late_reason, COALESCE(n.norm_seconds, t.norm_seconds) AS effective_norm_seconds FROM org_time_entries te LEFT JOIN org_tasks t ON t.id = te.task_id LEFT JOIN org_dossiers dd ON dd.id = te.dossier_id LEFT JOIN org_clients c ON c.id = dd.client_id LEFT JOIN org_dossier_task_norms n ON n.dossier_id = te.dossier_id AND n.task_label = t.label WHERE te.user_id = ? AND te.stopped_at IS NOT NULL AND date(datetime(te.started_at, '+60 minutes')) >= ? AND date(datetime(te.started_at, '+60 minutes')) < ? GROUP BY day, te.task_id, te.dossier_id, COALESCE(t.label, 'Tâche supprimée'), c.name, t.norm_seconds, t.late_reason, COALESCE(n.norm_seconds, t.norm_seconds)`
+        ).bind(user.id, monday, mNext).all();
+        const { results: irows } = await env.DB.prepare(
+          `SELECT date(datetime(started_at, '+60 minutes')) AS day, category, COALESCE(SUM(duration_seconds), 0) AS seconds FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL AND date(datetime(started_at, '+60 minutes')) >= ? AND date(datetime(started_at, '+60 minutes')) < ? GROUP BY day, category`
+        ).bind(user.id, monday, mNext).all();
+        const days: any[] = [];
+        for (let i = 0; i < 7; i++) {
+          const dd = new Date(d.getTime() + i * 86400000).toISOString().slice(0, 10);
+          const tasks = (rows as any[]).filter(r => r.day === dd).map(r => ({
+            task_id: r.task_id, task_label: r.task_label, dossier_id: r.dossier_id, client_name: r.client_name, seconds: Number(r.seconds) || 0,
+            task_norm_seconds: r.task_norm_seconds == null ? null : Number(r.task_norm_seconds),
+            effective_norm_seconds: r.effective_norm_seconds == null ? null : Number(r.effective_norm_seconds),
+            late_reason: r.late_reason || null,
+          }));
+          const internal = (irows as any[]).filter(r => r.day === dd).map(r => ({ category: r.category, seconds: Number(r.seconds) || 0 }));
+          const total = tasks.reduce((s: number, t: any) => s + t.seconds, 0) + internal.reduce((s: number, t: any) => s + t.seconds, 0);
+          days.push({ date: dd, total_seconds: total, tasks, internal });
+        }
+        return json({ monday, sunday: new Date(d.getTime() + 6 * 86400000).toISOString().slice(0, 10), days });
+      }
+
+      // --- ORG: MES CHRONOS ACTIFS (comptable) ---
+      if (path === '/api/org/me/timers' && method === 'GET') {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autoris�' }, 401);
+        const { results } = await env.DB.prepare(`SELECT te.task_id, te.started_at, t.label as task_label, d.id as dossier_id, c.name as client_name, d.exercice FROM org_time_entries te JOIN org_tasks t ON t.id = te.task_id JOIN org_dossiers d ON d.id = te.dossier_id JOIN org_clients c ON c.id = d.client_id WHERE te.user_id = ? AND te.stopped_at IS NULL ORDER BY te.started_at DESC`).bind(user.id).all();
+        return json({ timers: results || [] });
       }
 
       // --- ORG: TACHES EN ATTENTE DE VERIFICATION (expert/manager) ---
@@ -3714,6 +4751,37 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
           verify_left_hours: t.verify_due_at ? Math.round(((Date.parse(String(t.verify_due_at).replace(' ', 'T') + 'Z') - Date.now()) / 3600000) * 10) / 10 : null,
         }));
         return json({ tasks });
+      }
+
+      // --- ORG: DETAIL HEURES D'UN JOUR (expert/manager) — historique complet par jour ---
+      const orgCompHoursDayMatch = path.match(/^\/api\/org\/comptables\/([^/]+)\/hours\/day$/);
+      if (orgCompHoursDayMatch && method === 'GET') {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        if (!isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert' }, 403);
+        const target = await env.DB.prepare('SELECT id, full_name FROM org_users WHERE id = ? AND organization_id = ?').bind(orgCompHoursDayMatch[1], user.organization_id).first() as any;
+        if (!target) return json({ error: 'Comptable introuvable' }, 404);
+        const date = String(new URL(request.url).searchParams.get('date') || '').trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: 'Date invalide (YYYY-MM-DD)' }, 400);
+        const { results: taskEntries } = await env.DB.prepare(
+          `SELECT te.id, te.started_at, te.stopped_at, te.duration_seconds, te.note, te.task_id,
+                  COALESCE(t.label, 'Tâche supprimée') as task_label, c.name as client_name, d.exercice
+           FROM org_time_entries te
+           LEFT JOIN org_tasks t ON t.id = te.task_id
+           LEFT JOIN org_dossiers d ON d.id = te.dossier_id
+           LEFT JOIN org_clients c ON c.id = d.client_id
+           WHERE te.user_id = ? AND te.stopped_at IS NOT NULL
+             AND date(datetime(te.started_at, '+60 minutes')) = ?
+           ORDER BY te.started_at ASC`
+        ).bind(target.id, date).all();
+        const { results: internalEntries } = await env.DB.prepare(
+          `SELECT id, started_at, stopped_at, duration_seconds, note, category
+           FROM org_internal_time_entries
+           WHERE user_id = ? AND stopped_at IS NOT NULL
+             AND date(datetime(started_at, '+60 minutes')) = ?
+           ORDER BY started_at ASC`
+        ).bind(target.id, date).all();
+        return json({ user: { id: target.id, full_name: target.full_name }, date, task_entries: taskEntries, internal_entries: internalEntries });
       }
 
       // --- ORG: HEURES D'UN COMPTABLE (expert/manager) — fiche comptable, memes vues ---
@@ -3763,6 +4831,8 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         // Check task exists
         const task = await env.DB.prepare('SELECT * FROM org_tasks WHERE id = ? AND dossier_id = ?').bind(taskId, dossierId).first() as any;
         if (!task) return json({ error: 'Tâche non trouvée' }, 404);
+        const body = await request.json().catch(() => ({})) as any;
+        const part = 'comptable';
         // Chrono deja actif de CE comptable sur cette tache ? (le chrono est par comptable)
         const mineActive = await env.DB.prepare('SELECT 1 AS x FROM org_time_entries WHERE task_id = ? AND user_id = ? AND stopped_at IS NULL').bind(taskId, user.id).first();
         if (mineActive) return json({ error: 'Votre chrono est déjà en cours sur cette tâche', active: true }, 400);
@@ -3771,14 +4841,17 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         for (const at of activeTimers as any[]) {
           const elapsed = Math.floor((Date.now() - new Date(at.started_at + 'Z').getTime()) / 1000);
           await env.DB.prepare("UPDATE org_time_entries SET stopped_at = datetime('now'), duration_seconds = ? WHERE id = ?").bind(elapsed, at.id).run();
-          await env.DB.prepare("UPDATE org_tasks SET total_time_seconds = COALESCE(total_time_seconds, 0) + ? WHERE id = ?").bind(elapsed, at.task_id).run();
+          // Tague sur cette tache ? Son chrono ne rejoint pas le total norme
+          if (!await isTaskCollab(at.task_id, user.id)) {
+            await env.DB.prepare("UPDATE org_tasks SET total_time_seconds = COALESCE(total_time_seconds, 0) + ? WHERE id = ?").bind(elapsed, at.task_id).run();
+          }
           // Le timer de la tache ne se vide que si plus aucun chrono actif dessus
           const still = await env.DB.prepare('SELECT 1 AS x FROM org_time_entries WHERE task_id = ? AND stopped_at IS NULL').bind(at.task_id).first();
           if (!still) await env.DB.prepare("UPDATE org_tasks SET timer_started_at = NULL, timer_user_id = NULL WHERE id = ?").bind(at.task_id).run();
         }
         // Create time entry
         const entryId = genId();
-        await env.DB.prepare("INSERT INTO org_time_entries (id, dossier_id, task_id, user_id, started_at) VALUES (?, ?, ?, ?, datetime('now'))").bind(entryId, dossierId, taskId, user.id).run();
+        await env.DB.prepare("INSERT INTO org_time_entries (id, dossier_id, task_id, user_id, started_at, part) VALUES (?, ?, ?, ?, datetime('now'), 'comptable')").bind(entryId, dossierId, taskId, user.id).run();
         // Timer de la tache = 1er chrono actif : un autre comptable peut chronometrer en parallele
         const first = await env.DB.prepare('SELECT user_id, started_at FROM org_time_entries WHERE task_id = ? AND stopped_at IS NULL ORDER BY started_at, id LIMIT 1').bind(taskId).first() as any;
         await env.DB.prepare("UPDATE org_tasks SET timer_started_at = ?, timer_user_id = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ?").bind(first.started_at, first.user_id, user.id, taskId).run();
@@ -3802,8 +4875,9 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const elapsed = Math.floor((Date.now() - new Date(entry.started_at + 'Z').getTime()) / 1000);
         // Stop entry
         await env.DB.prepare("UPDATE org_time_entries SET stopped_at = datetime('now'), duration_seconds = ? WHERE id = ?").bind(elapsed, entry.id).run();
-        // Update task total
-        const newTotal = (task.total_time_seconds || 0) + elapsed;
+        // Update task total — le temps d'un tague ne rejoint pas le total norme
+        const collabStop = await isTaskCollab(taskId, user.id);
+        const newTotal = (task.total_time_seconds || 0) + (collabStop ? 0 : elapsed);
         // Un autre comptable chronometre encore ? le timer de la tache reste ouvert sur son chrono
         const remaining = await env.DB.prepare('SELECT user_id, started_at FROM org_time_entries WHERE task_id = ? AND stopped_at IS NULL ORDER BY started_at, id LIMIT 1').bind(taskId).first() as any;
         if (remaining) {
@@ -3814,6 +4888,164 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         // Audit log
         await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'timer_stopped', 'task', taskId, JSON.stringify({ dossier_id: dossierId, duration_seconds: elapsed, total_seconds: newTotal })).run();
         return json({ ok: true, duration_seconds: elapsed, total_seconds: newTotal });
+      }
+
+      // --- ORG: CONTROLE D'INACTIVITE (productivite) ---
+      // Pendant qu un chrono tourne, le front signale les secondes sans sourie
+      // ni clavier (seuil de grace respecte cote client). Elles sont stockees
+      // sur l entree et decrementent la productivite de « Mes heures ».
+      if (path === '/api/org/timer/idle' && method === 'POST') {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        const body = await request.json().catch(() => ({})) as any;
+        const secs = Math.floor(Number(body?.seconds));
+        if (!Number.isFinite(secs) || secs < 1 || secs > 7200) return json({ error: 'seconds invalide (1..7200)' }, 400);
+        const entry = await env.DB.prepare("SELECT id, started_at FROM org_time_entries WHERE user_id = ? AND stopped_at IS NULL ORDER BY started_at DESC LIMIT 1").bind(user.id).first() as any;
+        // Plus de chrono : rien a decompter (rapport ignore silencieusement)
+        if (!entry) return json({ ok: true, ignored: 'aucun chrono actif' });
+        // Plafond : l inactivite ne peut pas depasser le temps ecoule du chrono
+        const elapsed = Math.max(0, Math.floor((Date.now() - new Date(entry.started_at + 'Z').getTime()) / 1000));
+        const add = Math.min(secs, elapsed);
+        await env.DB.prepare('UPDATE org_time_entries SET idle_seconds = COALESCE(idle_seconds,0) + ? WHERE id = ?').bind(add, entry.id).run();
+        const after = await env.DB.prepare('SELECT COALESCE(idle_seconds,0) AS idle FROM org_time_entries WHERE id = ?').bind(entry.id).first() as any;
+        return json({ ok: true, idle_seconds: Number(after?.idle) || 0 });
+      }
+
+      // --- ORG: TEMPS INTERNE (reunion, informatique) ---
+      const orgInternalTimeStartPath = path === '/api/org/internal-time/start' && method === 'POST';
+      if (orgInternalTimeStartPath) {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        if (!isSupervisor(user.role) && user.role !== 'comptable') return json({ error: 'Accès refusé' }, 403);
+        const body = await request.json().catch(() => ({})) as any;
+        const category = String(body?.category || '').trim();
+        if (!(await isValidInternalCategory(env, user.organization_id, category))) return json({ error: 'Catégorie invalide' }, 400);
+        const note = body?.note ? String(body.note).trim().slice(0, 500) : null;
+        // Un seul chrono par utilisateur : on arrete tout chrono actif (dossier ou interne)
+        const activeDossier = await env.DB.prepare('SELECT id, task_id, started_at FROM org_time_entries WHERE user_id = ? AND stopped_at IS NULL').bind(user.id).all();
+        for (const at of (activeDossier.results as any[])) {
+          const elapsed = Math.max(0, Math.floor((Date.now() - new Date(at.started_at + 'Z').getTime()) / 1000));
+          await env.DB.prepare("UPDATE org_time_entries SET stopped_at = datetime('now'), duration_seconds = ? WHERE id = ?").bind(elapsed, at.id).run();
+          const collab = await isTaskCollab(at.task_id, user.id);
+          if (!collab) {
+            await env.DB.prepare("UPDATE org_tasks SET total_time_seconds = COALESCE(total_time_seconds,0) + ? WHERE id = ?").bind(elapsed, at.task_id).run();
+          }
+          const still = await env.DB.prepare('SELECT 1 AS x FROM org_time_entries WHERE task_id = ? AND stopped_at IS NULL').bind(at.task_id).first();
+          if (!still) await env.DB.prepare("UPDATE org_tasks SET timer_started_at = NULL, timer_user_id = NULL WHERE id = ?").bind(at.task_id).run();
+        }
+        const activeInternal = await env.DB.prepare('SELECT id, started_at FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NULL').bind(user.id).all();
+        for (const at of (activeInternal.results as any[])) {
+          const elapsed = Math.max(0, Math.floor((Date.now() - new Date(at.started_at + 'Z').getTime()) / 1000));
+          await env.DB.prepare("UPDATE org_internal_time_entries SET stopped_at = datetime('now'), duration_seconds = ? WHERE id = ?").bind(elapsed, at.id).run();
+        }
+        const entryId = genId();
+        await env.DB.prepare("INSERT INTO org_internal_time_entries (id, user_id, organization_id, category, started_at, note) VALUES (?, ?, ?, ?, datetime('now'), ?)").bind(entryId, user.id, user.organization_id, category, note).run();
+        await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'internal_time_started', 'internal_time', entryId, JSON.stringify({ category, note })).run();
+        return json({ ok: true, entry_id: entryId, category, started_at: new Date().toISOString() });
+      }
+
+      const orgInternalTimeStopPath = path === '/api/org/internal-time/stop' && method === 'POST';
+      if (orgInternalTimeStopPath) {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        if (!isSupervisor(user.role) && user.role !== 'comptable') return json({ error: 'Accès refusé' }, 403);
+        const body = await request.json().catch(() => ({})) as any;
+        const category = body?.category ? String(body.category).trim() : null;
+        if (category && !(await isValidInternalCategory(env, user.organization_id, category))) return json({ error: 'Catégorie invalide' }, 400);
+        const sql = category
+          ? 'SELECT id, started_at FROM org_internal_time_entries WHERE user_id = ? AND category = ? AND stopped_at IS NULL'
+          : 'SELECT id, started_at FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NULL';
+        const binds = category ? [user.id, category] : [user.id];
+        const { results } = await env.DB.prepare(sql).bind(...binds).all();
+        let total = 0;
+        for (const at of (results as any[])) {
+          const elapsed = Math.max(0, Math.floor((Date.now() - new Date(at.started_at + 'Z').getTime()) / 1000));
+          await env.DB.prepare("UPDATE org_internal_time_entries SET stopped_at = datetime('now'), duration_seconds = ? WHERE id = ?").bind(elapsed, at.id).run();
+          total += elapsed;
+        }
+        await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'internal_time_stopped', 'internal_time', user.id, JSON.stringify({ category: category || 'all', duration_seconds: total })).run();
+        return json({ ok: true, duration_seconds: total });
+      }
+
+      const orgInternalTimeManualPath = path === '/api/org/internal-time/manual' && method === 'POST';
+      if (orgInternalTimeManualPath) {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        if (!isSupervisor(user.role) && user.role !== 'comptable') return json({ error: 'Accès refusé' }, 403);
+        const body = await request.json().catch(() => ({})) as any;
+        const category = String(body?.category || '').trim();
+        if (!(await isValidInternalCategory(env, user.organization_id, category))) return json({ error: 'Catégorie invalide' }, 400);
+        const secs = Number(body?.seconds);
+        if (!Number.isFinite(secs) || secs <= 0 || secs > 604800) return json({ error: 'Durée invalide (1s à 7 jours)' }, 400);
+        const note = body?.note ? String(body.note).trim().slice(0, 500) : null;
+        const entryId = genId();
+        await env.DB.prepare("INSERT INTO org_internal_time_entries (id, user_id, organization_id, category, started_at, stopped_at, duration_seconds, note) VALUES (?, ?, ?, ?, datetime('now', ?), datetime('now'), ?, ?)").bind(entryId, user.id, user.organization_id, category, `-${secs} seconds`, secs, note).run();
+        await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'internal_time_manual', 'internal_time', entryId, JSON.stringify({ category, duration_seconds: secs, note })).run();
+        return json({ ok: true, entry_id: entryId, duration_seconds: secs });
+      }
+
+      const orgInternalTimeActivePath = path === '/api/org/internal-time/active' && method === 'GET';
+      if (orgInternalTimeActivePath) {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        if (!isSupervisor(user.role) && user.role !== 'comptable') return json({ error: 'Accès refusé' }, 403);
+        // Garde-fou : recale d'abord le chrono en cours (plafond / 18:00), puis
+        // renvoie l'etat du jour pour que le front plafonne son compteur.
+        const guardStopped = await enforceChronoLimits(env.DB, { organizationId: user.organization_id, userId: user.id });
+        const day = await dayGuardInfo(env.DB, user.id);
+        const { results } = await env.DB.prepare('SELECT id, category, started_at, note FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NULL ORDER BY started_at DESC').bind(user.id).all();
+        return json({ timers: results || [], ...day, just_stopped: guardStopped > 0 });
+      }
+
+      // --- ORG: CATEGORIES DE TEMPS INTERNE ---
+      const orgInternalTimeCategoriesGetPath = path === '/api/org/internal-time/categories' && method === 'GET';
+      if (orgInternalTimeCategoriesGetPath) {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        if (!isSupervisor(user.role) && user.role !== 'comptable') return json({ error: 'Accès refusé' }, 403);
+        const { results } = await env.DB.prepare('SELECT code, label, created_by FROM org_internal_time_categories WHERE organization_id = ? ORDER BY label').bind(user.organization_id).all();
+        const custom = (results as any[]).map(r => ({ code: r.code, label: r.label, created_by: r.created_by, deletable: isSupervisor(user.role) || r.created_by === user.id }));
+        // défauts toujours présents (non supprimables)
+        const defaults = INTERNAL_TIME_DEFAULTS.map(c => ({ code: c.code, label: c.label, created_by: null, deletable: false }));
+        // éviter doublons si un défaut a été recréé en perso
+        const customCodes = new Set(custom.map(c => c.code));
+        const merged = [...defaults.filter(d => !customCodes.has(d.code)), ...custom];
+        return json({ categories: merged });
+      }
+
+      const orgInternalTimeCategoriesPostPath = path === '/api/org/internal-time/categories' && method === 'POST';
+      if (orgInternalTimeCategoriesPostPath) {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        if (!isSupervisor(user.role) && user.role !== 'comptable') return json({ error: 'Accès refusé' }, 403);
+        const body = await request.json().catch(() => ({})) as any;
+        const label = String(body?.label || '').trim().slice(0, 60);
+        if (label.length < 2) return json({ error: 'Libellé trop court' }, 400);
+        const code = slugifyInternalCategory(label);
+        if (!code) return json({ error: 'Libellé invalide' }, 400);
+        // défauts non recréables
+        if (INTERNAL_TIME_DEFAULTS.some(c => c.code === code)) return json({ error: 'Catégorie déjà existante' }, 400);
+        const dup = await env.DB.prepare('SELECT 1 AS x FROM org_internal_time_categories WHERE organization_id = ? AND code = ?').bind(user.organization_id, code).first();
+        if (dup) return json({ error: 'Catégorie déjà existante' }, 400);
+        const id = genId();
+        await env.DB.prepare('INSERT INTO org_internal_time_categories (id, organization_id, code, label, created_by) VALUES (?, ?, ?, ?, ?)').bind(id, user.organization_id, code, label, user.id).run();
+        await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'internal_time_category_created', 'internal_time_category', id, JSON.stringify({ code, label })).run();
+        return json({ ok: true, code, label });
+      }
+
+      const orgInternalTimeCategoriesDeleteMatch = path.match(/^\/api\/org\/internal-time\/categories\/([^/]+)$/);
+      if (orgInternalTimeCategoriesDeleteMatch && method === 'DELETE') {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        if (!isSupervisor(user.role) && user.role !== 'comptable') return json({ error: 'Accès refusé' }, 403);
+        const code = decodeURIComponent(orgInternalTimeCategoriesDeleteMatch[1]);
+        if (INTERNAL_TIME_DEFAULTS.some(c => c.code === code)) return json({ error: 'Catégorie par défaut non supprimable' }, 400);
+        const row = await env.DB.prepare('SELECT created_by FROM org_internal_time_categories WHERE organization_id = ? AND code = ?').bind(user.organization_id, code).first() as any;
+        if (!row) return json({ error: 'Catégorie non trouvée' }, 404);
+        if (!isSupervisor(user.role) && row.created_by !== user.id) return json({ error: 'Accès refusé' }, 403);
+        await env.DB.prepare('DELETE FROM org_internal_time_categories WHERE organization_id = ? AND code = ?').bind(user.organization_id, code).run();
+        await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'internal_time_category_deleted', 'internal_time_category', code, JSON.stringify({ code })).run();
+        return json({ ok: true });
       }
 
       // --- ORG: ADD TIME MANUELLEMENT ---
@@ -3828,16 +5060,20 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         // Le chrono est par comptable : seule la saisie pendant SON propre chrono est bloquee
         const myRunning = await env.DB.prepare('SELECT 1 AS x FROM org_time_entries WHERE task_id = ? AND user_id = ? AND stopped_at IS NULL').bind(taskId, user.id).first();
         if (myRunning) return json({ error: 'Arrêtez votre chrono d\'abord' }, 400);
-        const { seconds, note } = await request.json() as any;
+        const body = await request.json() as any;
+        const { seconds, note } = body;
+        const part = 'comptable';
         const secs = Math.floor(Number(seconds));
         if (!Number.isFinite(secs) || secs <= 0) return json({ error: 'Durée invalide' }, 400);
         if (secs > 86400) return json({ error: 'Durée maximale : 24 h par saisie' }, 400);
         const noteTxt = note ? String(note).trim().slice(0, 500) : null;
-        const newTotal = (task.total_time_seconds || 0) + secs;
+        // Saisie d'un tague : comptee dans SES pointages mais pas dans le total norme
+        const collabManual = await isTaskCollab(taskId, user.id);
+        const newTotal = (task.total_time_seconds || 0) + (collabManual ? 0 : secs);
         await env.DB.prepare("UPDATE org_tasks SET total_time_seconds = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ?").bind(newTotal, user.id, taskId).run();
         // Entrée de temps cohérente : time_by_user / time_by_dossier comptent aussi la saisie manuelle
         const entryId = genId();
-        await env.DB.prepare("INSERT INTO org_time_entries (id, dossier_id, task_id, user_id, started_at, stopped_at, duration_seconds, note) VALUES (?, ?, ?, ?, datetime('now', ?), datetime('now'), ?, ?)").bind(entryId, dossierId, taskId, user.id, `-${secs} seconds`, secs, noteTxt).run();
+        await env.DB.prepare("INSERT INTO org_time_entries (id, dossier_id, task_id, user_id, started_at, stopped_at, duration_seconds, note, part) VALUES (?, ?, ?, ?, datetime('now', ?), datetime('now'), ?, ?, 'comptable')").bind(entryId, dossierId, taskId, user.id, `-${secs} seconds`, secs, noteTxt).run();
         await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'time_manual', 'task', taskId, JSON.stringify({ dossier_id: dossierId, duration_seconds: secs, total_seconds: newTotal, note: noteTxt })).run();
         return json({ ok: true, duration_seconds: secs, total_seconds: newTotal, note: noteTxt });
       }
@@ -3848,7 +5084,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const user = await verifyOrgToken(request);
         if (!user) return json({ error: 'Non autorisé' }, 401);
         if (!await orgCanAccessDossier(user, orgTimerListMatch[1])) return json({ error: 'Accès refusé' }, 403);
-        const { results: entries } = await env.DB.prepare('SELECT te.*, t.label as task_label, u.full_name as user_name FROM org_time_entries te JOIN org_tasks t ON te.task_id = t.id JOIN org_users u ON te.user_id = u.id WHERE te.dossier_id = ? ORDER BY te.started_at DESC').bind(orgTimerListMatch[1]).all();
+        const { results: entries } = await env.DB.prepare("SELECT te.*, COALESCE(t.label, 'Tâche supprimée') as task_label, u.full_name as user_name FROM org_time_entries te LEFT JOIN org_tasks t ON te.task_id = t.id JOIN org_users u ON te.user_id = u.id WHERE te.dossier_id = ? ORDER BY te.started_at DESC").bind(orgTimerListMatch[1]).all();
         // Also get task timer states
         const { results: tasks } = await env.DB.prepare('SELECT id, total_time_seconds, timer_started_at, timer_user_id FROM org_tasks WHERE dossier_id = ?').bind(orgTimerListMatch[1]).all();
         return json({ entries, tasks });
@@ -3861,11 +5097,16 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         if (!user) return json({ error: 'Non autorisé' }, 401);
         if (!await orgCanAccessDossier(user, orgTaskMatch[1])) return json({ error: 'Accès refusé' }, 403);
         const body = await request.json() as any;
-        const { status, blocked_reason, label, assigned_comptable_id, due_date, export_scope, verify_due_hours } = body;
+        const { status, blocked_reason, label, assigned_comptable_id, due_date, export_scope, verify_due_hours, verify_seconds, verify_note, verify_comptables, norm_seconds, late_reason } = body;
         const task = await env.DB.prepare('SELECT * FROM org_tasks WHERE id = ? AND dossier_id = ?').bind(orgTaskMatch[2], orgTaskMatch[1]).first() as any;
         if (!task) return json({ error: 'Tâche non trouvée' }, 404);
         const updates: string[] = [];
         const binds: any[] = [];
+        if (norm_seconds !== undefined) {
+          if (!isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert/manager' }, 403);
+          if (norm_seconds !== null && (!Number.isInteger(norm_seconds) || norm_seconds < 60 || norm_seconds > 86400 * 30)) return json({ error: 'Norme invalide (1 minute à 30 jours)' }, 400);
+          updates.push('norm_seconds = ?'); binds.push(norm_seconds);
+        }
         let effStatus: string | undefined;
         if (status !== undefined) {
           if (!['a_faire', 'en_cours', 'fait', 'a_verifier', 'bloque_client'].includes(status)) return json({ error: 'Status invalide' }, 400);
@@ -3874,8 +5115,8 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
           updates.push('status = ?'); binds.push(effStatus);
           // Qui a travaille la tache : celui qui la passe en verification, ou l'expert/manager
           // qui la marque directement "fait" (un expert qui verifie une tache deja a_verifier
-          // n'efface pas le travail du comptable)
-          if (effStatus === 'a_verifier' || (effStatus === 'fait' && task.status !== 'a_verifier')) {
+          // n'efface pas le travail du comptable ; une annulation fait -> a_verifier non plus)
+          if ((effStatus === 'a_verifier' && task.status !== 'fait') || (effStatus === 'fait' && task.status !== 'a_verifier')) {
             updates.push('done_by = ?'); binds.push(user.id);
           }
           if (effStatus === 'fait') {
@@ -3896,6 +5137,9 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
           updates.push("verify_due_at = datetime('now', ?)"); binds.push(`+${Math.round(h)} hours`);
         }
         if (blocked_reason !== undefined) { updates.push('blocked_reason = ?'); binds.push(blocked_reason || null); }
+        // Motif de retard : tache terminee apres la norme (module Cabinet) —
+        // distinct du blocage client, stocke meme si la tache est en « fait ».
+        if (late_reason !== undefined) { const lr = String(late_reason || '').trim().slice(0, 500); updates.push('late_reason = ?'); binds.push(lr || null); }
         if (label !== undefined && label.trim()) { updates.push('label = ?'); binds.push(label.trim()); }
         if (due_date !== undefined) {
           const v = due_date === null ? '' : String(due_date).trim();
@@ -3905,7 +5149,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         if (assigned_comptable_id !== undefined) {
           if (!isSupervisor(user.role)) return json({ error: 'Seul un expert peut réassigner une tâche' }, 403);
           if (assigned_comptable_id !== null) {
-            const comp = await env.DB.prepare('SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND role = ?').bind(assigned_comptable_id, user.organization_id, 'comptable').first();
+            const comp = await env.DB.prepare("SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND (role = ? OR role_label = 'manager')").bind(assigned_comptable_id, user.organization_id, 'comptable').first();
             if (!comp) return json({ error: 'Comptable introuvable' }, 400);
             if (!await orgCompCanAccessDossier(assigned_comptable_id, orgTaskMatch[1])) return json({ error: 'Ce comptable n\'a pas accès au dossier (assignez-le au client ou ouvrez un renfort)' }, 400);
           }
@@ -3924,11 +5168,61 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const oldStatus = task.status;
         const newStatus = effStatus || oldStatus;
         if (effStatus && effStatus !== oldStatus) {
-          await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, \'task_status_changed\', \'task\', ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, orgTaskMatch[2], JSON.stringify({ old_status: oldStatus, new_status: effStatus, blocked_reason })).run();
-          // Validation a_verifier -> fait : pointage automatique de la validation (5 min) + audit "qui a valide"
+          await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, \'task_status_changed\', \'task\', ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, orgTaskMatch[2], JSON.stringify({ old_status: oldStatus, new_status: effStatus, blocked_reason, late_reason })).run();
+          // Validation a_verifier -> fait : pointage automatique de la validation (delai saisie par l'expert, 5 min par defaut) + audit "qui a valide"
           if (effStatus === 'fait' && oldStatus === 'a_verifier') {
-            await env.DB.prepare("INSERT INTO org_time_entries (id, dossier_id, task_id, user_id, started_at, stopped_at, duration_seconds) VALUES (?, ?, ?, ?, datetime('now','-300 seconds'), datetime('now'), 300)").bind(genId(), orgTaskMatch[1], orgTaskMatch[2], user.id).run();
-            await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, \'task_verified\', \'task\', ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, orgTaskMatch[2], JSON.stringify({ label: task.label, verify_seconds: 300, verify_due_at: task.verify_due_at || null })).run();
+            const vSecs = (() => {
+              if (verify_seconds === undefined || verify_seconds === null || verify_seconds === '') return 300;
+              const n = Number(verify_seconds);
+              return Number.isFinite(n) && n >= 0 ? Math.min(Math.round(n), 7200) : 300;
+            })();
+            const vNote = String(verify_note || '').trim().slice(0, 1000);
+            // Comptables taguees presents a la verification (choix libre dans la modale) :
+            // la seance se fait AVEC le comptable -> le temps est pointe aussi pour lui
+            let tagged: { id: string; full_name: string }[] = [];
+            if (Array.isArray(verify_comptables) && verify_comptables.length) {
+              const ids = [...new Set(verify_comptables.map((x: any) => String(x)))].slice(0, 20);
+              const q = ids.map(() => '?').join(',');
+              const { results: comps } = await env.DB.prepare(`SELECT id, full_name FROM org_users WHERE organization_id = ? AND role = 'comptable' AND is_active = 1 AND id IN (${q})`).bind(user.organization_id, ...ids).all();
+              tagged = comps as any[];
+            }
+            const entryIds: string[] = [];
+            if (vSecs > 0) {
+              const expertEntry = genId();
+              await env.DB.prepare("INSERT INTO org_time_entries (id, dossier_id, task_id, user_id, started_at, stopped_at, duration_seconds, note) VALUES (?, ?, ?, ?, datetime('now', ?), datetime('now'), ?, ?)").bind(expertEntry, orgTaskMatch[1], orgTaskMatch[2], user.id, `-${vSecs} seconds`, vSecs, vNote ? `Validation : ${vNote}` : null).run();
+              entryIds.push(expertEntry);
+              for (const c of tagged) {
+                if (c.id === user.id) continue;
+                const compEntry = genId();
+                await env.DB.prepare("INSERT INTO org_time_entries (id, dossier_id, task_id, user_id, started_at, stopped_at, duration_seconds, note) VALUES (?, ?, ?, ?, datetime('now', ?), datetime('now'), ?, ?)").bind(compEntry, orgTaskMatch[1], orgTaskMatch[2], c.id, `-${vSecs} seconds`, vSecs, `Validation (avec ${user.full_name})${vNote ? ' : ' + vNote : ''}`).run();
+                entryIds.push(compEntry);
+              }
+            }
+            // La note de validation devient une note du dossier (visible dans Notes + recherche globale)
+            let noteId: string | null = null;
+            if (vNote) {
+              noteId = genId();
+              await env.DB.prepare('INSERT INTO org_notes (id, dossier_id, user_id, user_name, content) VALUES (?, ?, ?, ?, ?)').bind(noteId, orgTaskMatch[1], user.id, user.full_name, vNote).run();
+            }
+            // time_entry_ids / note_id dans l'audit : l'annulation de validation pourra tout retirer
+            await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, \'task_verified\', \'task\', ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, orgTaskMatch[2], JSON.stringify({ label: task.label, verify_seconds: vSecs, verify_due_at: task.verify_due_at || null, verify_note: vNote || null, verify_comptables: tagged.map(t => ({ id: t.id, full_name: t.full_name })), time_entry_ids: entryIds, time_entry_id: entryIds[0] || null, note_id: noteId })).run();
+          }
+          // Annulation d'une validation (fait -> a_verifier) : le pointage et la note crees a la
+          // validation sont retires (l'audit task_unvalidated garde la trace).
+          if (effStatus === 'a_verifier' && oldStatus === 'fait') {
+            const lastVa = await env.DB.prepare("SELECT id, details FROM org_audit_log WHERE target_id = ? AND action = 'task_verified' ORDER BY created_at DESC LIMIT 1").bind(orgTaskMatch[2]).first() as any;
+            let oldDetails: any = null;
+            if (lastVa) {
+              try { oldDetails = JSON.parse(lastVa.details || '{}'); } catch { oldDetails = null; }
+              // Tous les pointages de la validation (expert + comptables taguees) sont retires
+              const undoneEntries: string[] = Array.isArray(oldDetails?.time_entry_ids) && oldDetails.time_entry_ids.length
+                ? oldDetails.time_entry_ids
+                : (oldDetails?.time_entry_id ? [oldDetails.time_entry_id] : []);
+              for (const tid of undoneEntries) await env.DB.prepare('DELETE FROM org_time_entries WHERE id = ?').bind(tid).run();
+              if (oldDetails?.note_id) await env.DB.prepare('DELETE FROM org_notes WHERE id = ?').bind(oldDetails.note_id).run();
+              await env.DB.prepare('DELETE FROM org_audit_log WHERE id = ?').bind(lastVa.id).run();
+            }
+            await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, \'task_unvalidated\', \'task\', ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, orgTaskMatch[2], JSON.stringify({ label: task.label, from: 'fait', to: 'a_verifier', undone: oldDetails })).run();
           }
         }
         if (label !== undefined && label.trim() && label.trim() !== task.label) {
@@ -3943,26 +5237,35 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         return json({ ok: true, progress });
       }
 
-      // --- ORG: RETOUR EN CORRECTION (expert/manager renvoie une tache a_verifier motivé) ---
+      // --- ORG: RETOUR EN CORRECTION (expert/manager sur n'importe quelle tache,
+      // OU le comptable PROPRIETAIRE : assigne a lui, ou qu'il a lui-meme rendu) ---
       const orgTaskReturnMatch = path.match(/^\/api\/org\/dossiers\/([^/]+)\/tasks\/([^/]+)\/return$/);
       if (orgTaskReturnMatch && method === 'POST') {
         const user = await verifyOrgToken(request);
         if (!user) return json({ error: 'Non autorisé' }, 401);
-        if (!isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert/manager' }, 403);
         if (!await orgCanAccessDossier(user, orgTaskReturnMatch[1])) return json({ error: 'Accès refusé' }, 403);
         const task = await env.DB.prepare('SELECT * FROM org_tasks WHERE id = ? AND dossier_id = ?').bind(orgTaskReturnMatch[2], orgTaskReturnMatch[1]).first() as any;
         if (!task) return json({ error: 'Tâche non trouvée' }, 404);
+        const isSup = isSupervisor(user.role);
+        const isOwner = task.assigned_comptable_id === user.id || task.done_by === user.id;
+        if (!isSup && !isOwner) return json({ error: 'Réservé au rôle expert/manager ou au comptable assigné' }, 403);
         if (task.status !== 'a_verifier') return json({ error: 'Seule une tâche en vérification peut être renvoyée en correction' }, 400);
         const { reason } = await request.json() as any;
         const reasonTxt = String(reason || '').trim();
         if (reasonTxt.length < 3) return json({ error: 'Motif requis (3 caractères minimum)' }, 400);
         await env.DB.prepare("UPDATE org_tasks SET status = 'en_cours', verify_due_at = NULL, updated_by = ?, updated_at = datetime('now') WHERE id = ?").bind(user.id, task.id).run();
         const progress = await orgRecalcProgress(env.DB, orgTaskReturnMatch[1]);
-        await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, \'task_returned\', \'task\', ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, task.id, JSON.stringify({ label: task.label, dossier_id: orgTaskReturnMatch[1], from: 'a_verifier', to: 'en_cours', reason: reasonTxt })).run();
-        // Notification au comptable qui a travaille la tache (ou a qui elle est assignee)
-        const targetId = task.done_by || task.assigned_comptable_id;
-        if (targetId) {
-          await env.DB.prepare('INSERT INTO org_notifications (id, user_id, dossier_id, message) VALUES (?, ?, ?, ?)').bind(genId(), targetId, orgTaskReturnMatch[1], `Tâche « ${task.label} » renvoyée en correction : ${reasonTxt}`).run();
+        // Action distinguee : le KPI qualite ne compte que task_returned (renvoi par
+        // un superviseur) - un comptable qui reprend SA tache ne se penalise pas.
+        const action = isSup ? 'task_returned' : 'task_returned_self';
+        await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, \'task\', ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, action, task.id, JSON.stringify({ label: task.label, dossier_id: orgTaskReturnMatch[1], from: 'a_verifier', to: 'en_cours', reason: reasonTxt, by: isSup ? 'expert' : 'comptable' })).run();
+        // Notification au comptable qui a travaille la tache : seulement quand c'est
+        // un superviseur qui renvoie (l'auto-retour, le comptable le sait deja).
+        if (isSup) {
+          const targetId = task.done_by || task.assigned_comptable_id;
+          if (targetId) {
+            await env.DB.prepare('INSERT INTO org_notifications (id, user_id, dossier_id, message) VALUES (?, ?, ?, ?)').bind(genId(), targetId, orgTaskReturnMatch[1], `Tâche « ${task.label} » renvoyée en correction : ${reasonTxt}`).run();
+          }
         }
         return json({ ok: true, progress });
       }
@@ -3985,6 +5288,47 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         return json({ ok: true, progress });
       }
 
+      // --- ORG: EDIT / DELETE TIME ENTRY (pointage) ---
+      const orgTimeEntryMatch = path.match(/^\/api\/org\/dossiers\/([^/]+)\/time-entries\/([^/]+)$/);
+      if (orgTimeEntryMatch && (method === 'PATCH' || method === 'DELETE')) {
+        const dossierId = orgTimeEntryMatch[1];
+        const entryId = orgTimeEntryMatch[2];
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        if (!await orgCanAccessDossier(user, dossierId)) return json({ error: 'Accès refusé' }, 403);
+        const entry = await env.DB.prepare('SELECT * FROM org_time_entries WHERE id = ? AND dossier_id = ?').bind(entryId, dossierId).first() as any;
+        if (!entry) return json({ error: 'Pointage non trouvé' }, 404);
+        if (entry.user_id !== user.id && !isSupervisor(user.role)) return json({ error: 'Réservé à l\'auteur du pointage ou à un superviseur' }, 403);
+        if (!entry.stopped_at) return json({ error: 'Arrêtez le chrono avant de modifier ce pointage' }, 400);
+        const collab = await env.DB.prepare('SELECT 1 AS x FROM org_task_collaborators WHERE task_id = ? AND user_id = ?').bind(entry.task_id, entry.user_id).first() as any;
+        const isCollab = !!collab;
+
+        if (method === 'DELETE') {
+          await env.DB.prepare('DELETE FROM org_time_entries WHERE id = ?').bind(entryId).run();
+          if (!isCollab) {
+            await env.DB.prepare('UPDATE org_tasks SET total_time_seconds = CASE WHEN total_time_seconds > ? THEN total_time_seconds - ? ELSE 0 END WHERE id = ?').bind(entry.duration_seconds || 0, entry.duration_seconds || 0, entry.task_id).run();
+          }
+          await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, \'time_entry_deleted\', \'time_entry\', ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, entryId, JSON.stringify({ dossier_id: dossierId, task_id: entry.task_id, duration_seconds: entry.duration_seconds })).run();
+          return json({ ok: true });
+        }
+
+        const body = await request.json().catch(() => ({})) as any;
+        const newDuration = body.duration_seconds !== undefined ? Math.max(0, Math.floor(Number(body.duration_seconds) || 0)) : (entry.duration_seconds || 0);
+        const newNote = body.note !== undefined ? (body.note === null ? null : String(body.note).trim().slice(0, 500) || null) : entry.note;
+        const oldDuration = entry.duration_seconds || 0;
+        const delta = newDuration - oldDuration;
+        await env.DB.prepare('UPDATE org_time_entries SET duration_seconds = ?, note = ? WHERE id = ?').bind(newDuration, newNote, entryId).run();
+        if (!isCollab && delta !== 0) {
+          if (delta > 0) {
+            await env.DB.prepare('UPDATE org_tasks SET total_time_seconds = total_time_seconds + ? WHERE id = ?').bind(delta, entry.task_id).run();
+          } else {
+            await env.DB.prepare('UPDATE org_tasks SET total_time_seconds = CASE WHEN total_time_seconds > ? THEN total_time_seconds - ? ELSE 0 END WHERE id = ?').bind(-delta, -delta, entry.task_id).run();
+          }
+        }
+        await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, \'time_entry_updated\', \'time_entry\', ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, entryId, JSON.stringify({ dossier_id: dossierId, task_id: entry.task_id, old_duration: oldDuration, new_duration: newDuration })).run();
+        return json({ ok: true, duration_seconds: newDuration });
+      }
+
       // --- ORG: ADD TASK ---
       if (path.match(/^\/api\/org\/dossiers\/([^/]+)\/tasks$/) && method === 'POST') {
         const dossierId = path.match(/^\/api\/org\/dossiers\/([^/]+)\/tasks$/)![1];
@@ -4000,7 +5344,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         if (taskDue && (!/^\d{4}-\d{2}-\d{2}$/.test(taskDue) || isNaN(Date.parse(taskDue)))) return json({ error: 'Date butoir invalide (AAAA-MM-JJ)' }, 400);
         if (assigned_comptable_id) {
           if (!isSupervisor(user.role)) return json({ error: 'Seul un expert peut affecter une tâche' }, 403);
-          const comp = await env.DB.prepare('SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND role = ?').bind(assigned_comptable_id, user.organization_id, 'comptable').first();
+          const comp = await env.DB.prepare("SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND (role = ? OR role_label = 'manager')").bind(assigned_comptable_id, user.organization_id, 'comptable').first();
           if (!comp) return json({ error: 'Comptable introuvable' }, 400);
         }
         const dossier = await env.DB.prepare('SELECT * FROM org_dossiers WHERE id = ?').bind(dossierId).first() as any;
@@ -4174,6 +5518,24 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         if (!content?.trim()) return json({ error: 'Contenu requis' }, 400);
         const noteId = genId();
         await env.DB.prepare('INSERT INTO org_notes (id, dossier_id, user_id, user_name, content) VALUES (?, ?, ?, ?, ?)').bind(noteId, orgNoteMatch[1], user.id, user.full_name, content.trim()).run();
+        // @mention : notifier les comptables mentionnes dans la note
+        try {
+          const tokens = new Set<string>();
+          for (const m of String(content).matchAll(/@(\w+)/g)) tokens.add(String(m[1]).toLowerCase());
+          if (tokens.size) {
+            const { results: orgUsers } = await env.DB.prepare('SELECT id, full_name FROM org_users WHERE organization_id = ?').bind(user.organization_id).all();
+            const mentioned = new Set<string>();
+            for (const u of (orgUsers as any[])) {
+              if (String(u.id) === user.id) continue;
+              const name = String(u.full_name || '').toLowerCase();
+              for (const tok of tokens) { if (name.includes(tok)) { mentioned.add(String(u.id)); break; } }
+            }
+            for (const uid of mentioned) {
+              await env.DB.prepare('INSERT INTO org_notifications (id, user_id, dossier_id, message) VALUES (?, ?, ?, ?)')
+                .bind(genId(), uid, orgNoteMatch[1], `${user.full_name} vous a mentionné dans une note : « ${content.trim().slice(0, 80)} »`).run();
+            }
+          }
+        } catch (e) { console.error('mention notify', e); }
         // Also log to audit for timeline
         await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'note_added', 'note', noteId, JSON.stringify({ dossier_id: orgNoteMatch[1], preview: content.trim().slice(0, 100) })).run();
         return json({ id: noteId }, 201);
@@ -4204,13 +5566,23 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
       const orgDupMatch = path.match(/^\/api\/org\/dossiers\/([^/]+)\/duplicate$/);
       if (orgDupMatch && method === 'POST') {
         const user = await verifyOrgToken(request);
-        if (!user || !isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert' }, 403);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
         const src = await env.DB.prepare('SELECT d.*, c.assigned_comptable_id, c.name as client_name, c.organization_id FROM org_dossiers d JOIN org_clients c ON d.client_id = c.id WHERE d.id = ? AND c.organization_id = ?').bind(orgDupMatch[1], user.organization_id).first() as any;
         if (!src) return json({ error: 'Dossier source introuvable' }, 404);
+        // Expert/manager : tout dossier de l'org. Comptable : SES dossiers
+        // (assigne OU renfort) — cf. garde juste apres le body.
+        const dupSup = isSupervisor(user.role);
+        if (!dupSup && !await orgCanAccessDossier(user, orgDupMatch[1])) return json({ error: 'Accès refusé' }, 403);
         const body = (await request.json().catch(() => ({}))) as any;
         const targetClient = body?.client_id ? String(body.client_id) : src.client_id;
         const targetYear = body?.exercice ? Number(body.exercice) : src.exercice;
         if (!Number.isInteger(targetYear) || targetYear < 2000 || targetYear > 2100) return json({ error: 'Exercice invalide' }, 400);
+        // Comptable : retour arriere uniquement (exercice passe) et sans
+        // changement de client (le transfert reste reserve a l'expert).
+        if (!dupSup) {
+          if (!isAncientExercice(targetYear)) return json({ error: 'Le comptable ne peut dupliquer que vers un exercice passé' }, 403);
+          if (targetClient !== src.client_id) return json({ error: 'Le comptable ne peut pas changer de client' }, 403);
+        }
         if (targetClient !== src.client_id) {
           const cl = await env.DB.prepare('SELECT id FROM org_clients WHERE id = ? AND organization_id = ? AND deleted_at IS NULL').bind(targetClient, user.organization_id).first();
           if (!cl) return json({ error: 'Client cible introuvable' }, 404);
@@ -4219,25 +5591,31 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         if (dup) return json({ error: `Un dossier existe déjà pour ce client sur l\u0027exercice ${targetYear}` }, 409);
         const newDossierId = genId();
         await env.DB.prepare("INSERT INTO org_dossiers (id, client_id, exercice, status) VALUES (?, ?, ?, 'en_cours')").bind(newDossierId, targetClient, targetYear).run();
+        const ancientDup = isAncientExercice(targetYear);
+        if (ancientDup) {
+          // Exercice passe : UNE tâche de suivi au lieu de la copie de la check-list
+          await env.DB.prepare("INSERT INTO org_tasks (id, dossier_id, label, status, requires_document, order_index, assigned_comptable_id, month, export_scope, hidden, created_at, part) VALUES (?, ?, ?, 'a_faire', 0, 0, ?, NULL, NULL, 0, datetime('now'), 'comptable')")
+            .bind(genId(), newDossierId, ANCIENT_TASK_LABEL, src.assigned_comptable_id || null).run();
+        }
         // Copie des tâches (statuts remis a zero) + documents attendus (non recus)
         const { results: srcTasks } = await env.DB.prepare('SELECT * FROM org_tasks WHERE dossier_id = ? ORDER BY order_index, created_at').bind(src.id).all();
         const taskIdMap = new Map<string, string>();
-        for (const t of srcTasks as any[]) {
+        for (const t of (ancientDup ? [] : srcTasks) as any[]) {
           const newTaskId = genId();
           taskIdMap.set(t.id, newTaskId);
           await env.DB.prepare('INSERT INTO org_tasks (id, dossier_id, label, status, requires_document, order_index, assigned_comptable_id, month, export_scope, hidden, due_date, created_by, created_at) VALUES (?, ?, ?, \'a_faire\', ?, ?, ?, ?, ?, ?, ?, NULL, datetime(\'now\'))')
             .bind(newTaskId, newDossierId, t.label, t.requires_document, t.order_index, t.assigned_comptable_id || null, t.month ?? null, t.export_scope || null, t.hidden || 0, t.due_date || null).run();
         }
         const { results: srcDocs } = await env.DB.prepare('SELECT * FROM org_expected_documents WHERE dossier_id = ?').bind(src.id).all();
-        for (const doc of srcDocs as any[]) {
+        for (const doc of (ancientDup ? [] : srcDocs) as any[]) {
           const newLabel = String(doc.label || '').replace(src.exercice === targetYear ? '__never__' : String(src.exercice), String(targetYear));
           await env.DB.prepare('INSERT INTO org_expected_documents (id, dossier_id, task_id, label, received) VALUES (?, ?, ?, ?, 0)')
             .bind(genId(), newDossierId, doc.task_id ? (taskIdMap.get(doc.task_id) || null) : null, newLabel).run();
         }
         await orgRecalcProgress(env.DB, newDossierId);
         await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, \'dossier_duplicated\', \'dossier\', ?, ?)')
-          .bind(genId(), user.organization_id, user.id, user.full_name, newDossierId, JSON.stringify({ source_dossier_id: src.id, source_exercice: src.exercice, target_exercice: targetYear, target_client_id: targetClient, tasks: srcTasks.length })).run();
-        return json({ id: newDossierId, tasks: srcTasks.length, docs: (srcDocs as any[]).length }, 201);
+          .bind(genId(), user.organization_id, user.id, user.full_name, newDossierId, JSON.stringify({ source_dossier_id: src.id, source_exercice: src.exercice, target_exercice: targetYear, target_client_id: targetClient, tasks: ancientDup ? 1 : srcTasks.length, ...(ancientDup ? { ancien: true } : {}) })).run();
+        return json({ id: newDossierId, tasks: ancientDup ? 1 : srcTasks.length, docs: ancientDup ? 0 : (srcDocs as any[]).length }, 201);
       }
 
       // --- ORG: REMIND — journalise une relance email envoyee hors plateforme ---
@@ -4277,13 +5655,13 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         if (!token || token.length < 20) return json({ error: 'Lien invalide' }, 400);
         const client = await env.DB.prepare('SELECT id, name FROM org_clients WHERE portal_token = ? AND deleted_at IS NULL').bind(token).first() as any;
         if (!client) return json({ error: 'Lien expiré ou invalide' }, 404);
-        const dossier = await env.DB.prepare("SELECT id, exercice, cached_progress FROM org_dossiers WHERE client_id = ? AND status = 'en_cours' ORDER BY exercice DESC LIMIT 1").bind(client.id).first() as any;
+        const dossier = await env.DB.prepare("SELECT d.id, d.exercice, d.cached_progress, " + ancientSql('d') + " as is_ancient FROM org_dossiers d WHERE d.client_id = ? AND d.status = 'en_cours' ORDER BY d.exercice DESC LIMIT 1").bind(client.id).first() as any;
         if (!dossier) return json({ client_name: client.name, dossier: null, docs: [] });
         const { results: docs } = await env.DB.prepare('SELECT label, received FROM org_expected_documents WHERE dossier_id = ? ORDER BY received, label').bind(dossier.id).all();
         const received = (docs as any[]).filter(d => d.received).length;
         return json({
           client_name: client.name,
-          dossier: { exercice: dossier.exercice, progress: dossier.cached_progress || 0 },
+          dossier: { exercice: dossier.exercice, progress: dossier.is_ancient ? null : (dossier.cached_progress || 0) },
           docs: docs,
           docs_received: received,
           docs_total: (docs as any[]).length,
@@ -4381,8 +5759,17 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
           if (dOk) await ensureAlertPack(env.DB, user.organization_id, dossierId);
         } else if (!isSupervisor(user.role)) {
           // Le comptable n'a pas de pack global : pack propre à chacun de ses dossiers en cours (assignes + renforts actifs)
-            const { results: myDossiers } = await env.DB.prepare(`SELECT d.id FROM org_dossiers d JOIN org_clients c ON d.client_id = c.id WHERE c.organization_id = ? AND d.status = 'en_cours' AND (` + dossierComp() + ` = ? OR EXISTS (SELECT 1 FROM org_dossier_grants g WHERE g.dossier_id = d.id AND g.granted_to = ? AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > datetime('now')))) ORDER BY d.exercice DESC LIMIT 100`).bind(user.organization_id, user.id, user.id).all();
-          for (const d of myDossiers as any[]) await ensureAlertPack(env.DB, user.organization_id, d.id);
+          // Seed UNIQUEMENT les dossiers sans pack du courant OU au pack perime
+          // (1 requête), au lieu de re-appeler ensureAlertPack pour CHAQUE dossier
+          // à chaque appel : c'était ~1200 lignes relues par dossier = le gros
+          // poste d'egress Supabase (5,5/5 GB le 2026-11-26).
+          const yNow = new Date().getUTCFullYear();
+          const { results: needSeed } = await env.DB.prepare(
+            `SELECT d.id FROM org_dossiers d JOIN org_clients c ON d.client_id = c.id
+             WHERE c.organization_id = ? AND d.status = 'en_cours' AND (` + dossierComp() + ` = ? OR EXISTS (SELECT 1 FROM org_dossier_grants g WHERE g.dossier_id = d.id AND g.granted_to = ? AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > datetime('now'))))
+               AND (SELECT count(*) FROM org_fiscal_alerts a WHERE a.dossier_id = d.id AND a.created_by_name = 'Type EUREX' AND a.due_date LIKE ?) < ?
+             ORDER BY d.exercice DESC LIMIT 100`).bind(user.organization_id, user.id, user.id, `${yNow}-%`, alertPack(yNow).length).all();
+          for (const d of needSeed as any[]) await ensureAlertPack(env.DB, user.organization_id, d.id);
         }
 
         let aSql = `SELECT a.id, a.title, a.due_date, a.lead_days, a.done, a.note, a.recurrence, a.months, a.category, a.export_scope, a.dossier_id, a.created_by_name, a.created_at,
@@ -4617,11 +6004,11 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const scopeBinds = isSup ? [] : [user.id, user.id];
 
         const { results: dRows } = await env.DB.prepare(
-          `SELECT d.id, d.status, d.exercice, c.name as client_name FROM org_dossiers d JOIN org_clients c ON d.client_id = c.id WHERE c.organization_id = ? AND c.deleted_at IS NULL AND d.exercice = ?${scope} ORDER BY c.name`
+          `SELECT d.id, d.status, d.exercice, c.name as client_name, ` + ancientSql('d') + ` as is_ancient FROM org_dossiers d JOIN org_clients c ON d.client_id = c.id WHERE c.organization_id = ? AND c.deleted_at IS NULL AND d.exercice = ?${scope} ORDER BY c.name`
         ).bind(user.organization_id, exercice, ...scopeBinds).all();
 
         const { results: tRows } = await env.DB.prepare(
-          `SELECT t.dossier_id, COUNT(*) as total, SUM(CASE WHEN t.status = 'fait' THEN 1 ELSE 0 END) as done FROM org_tasks t JOIN org_dossiers d ON t.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id WHERE c.organization_id = ? AND c.deleted_at IS NULL AND d.exercice = ? AND t.hidden = 0${scope} GROUP BY t.dossier_id`
+          `SELECT t.dossier_id, COUNT(*) as total, SUM(CASE WHEN t.status = 'fait' THEN 1 ELSE 0 END) as done FROM org_tasks t JOIN org_dossiers d ON t.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id WHERE c.organization_id = ? AND c.deleted_at IS NULL AND d.exercice = ? AND t.hidden = 0 AND t.label != '${ANCIENT_TASK_LABEL}'${scope} GROUP BY t.dossier_id`
         ).bind(user.organization_id, exercice, ...scopeBinds).all();
         const tByD = new Map((tRows as any[]).map(r => [String(r.dossier_id), r]));
 
@@ -4697,12 +6084,60 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
           const hs = hByD.get(String(d.id)) || 0;
           const late = (lateRows as any[]).filter(x => String(x.dossier_id) === String(d.id)).length;
           tasksTotal += tt; tasksDone += td; docsTotal += dt; docsReceived += dr; hoursSec += hs;
-          return { id: d.id, client_name: d.client_name, exercice: d.exercice, status: d.status, tasks_total: tt, tasks_done: td, tasks_late: late, docs_total: dt, docs_received: dr, hours_seconds: hs, progress: tt ? Math.round(td / tt * 1000) / 10 : 0 };
+          return { id: d.id, client_name: d.client_name, exercice: d.exercice, status: d.status, tasks_total: tt, tasks_done: td, tasks_late: late, docs_total: dt, docs_received: dr, hours_seconds: hs, progress: d.is_ancient ? null : (tt ? Math.round(td / tt * 1000) / 10 : 0) };
         });
 
         const qualVerified = qRows.filter(r => r.action === 'task_verified').reduce((s, r) => s + Number(r.n), 0);
         const qualReturned = qRows.filter(r => r.action === 'task_returned').reduce((s, r) => s + Number(r.n), 0);
         const qualTotal = qualVerified + qualReturned;
+
+        // Heures normales du mois : norme journaliere de chaque utilisateur
+        // (org_users.hours_norm_seconds, defaut 8h30) x jours ouvres. Le mois
+        // courant ne compte que les jours deja passes, sinon tout le monde
+        // parait en deficit des le 1er du mois.
+        let workdays = 0;
+        {
+          const end = mEnd < todayStr ? mEnd : todayStr;
+          if (end >= mStart) {
+            const d = new Date(mStart + 'T00:00:00Z');
+            const stop = new Date(end + 'T00:00:00Z');
+            while (d <= stop) {
+              const dow = d.getUTCDay();
+              if (dow !== 0 && dow !== 6) workdays++;
+              d.setUTCDate(d.getUTCDate() + 1);
+            }
+          }
+        }
+        const NORM_DEFAULT = 30600;
+        const { results: normRows } = await env.DB.prepare(
+          "SELECT id, full_name, hours_norm_seconds FROM org_users WHERE organization_id = ? AND is_active = 1 AND role IN ('comptable','expert','manager') ORDER BY full_name"
+        ).bind(user.organization_id).all();
+        // Temps interne du mois (reunions, informatique...) : il fait partie de la
+        // journee, donc il entre dans le total compare a la norme.
+        const { results: intRows } = await env.DB.prepare(
+          "SELECT user_id, COALESCE(SUM(duration_seconds),0) as secs FROM org_internal_time_entries WHERE organization_id = ? AND stopped_at IS NOT NULL AND datetime(started_at, '+60 minutes') >= ? AND datetime(started_at, '+60 minutes') < ? GROUP BY user_id"
+        ).bind(user.organization_id, mStart, mNext).all();
+        const intByUser = new Map((intRows as any[]).map(r => [String(r.user_id), Number(r.secs) || 0]));
+        const hByUser = new Map((hURows as any[]).map(r => [String(r.user_id), r]));
+        const people = (normRows as any[]).filter(p => isSup || String(p.id) === String(user.id));
+        const hoursByUser = people.map(p => {
+          const h: any = hByUser.get(String(p.id));
+          const dossierSec = Number(h?.secs) || 0;
+          const internalSec = intByUser.get(String(p.id)) || 0;
+          const normDay = Number(p.hours_norm_seconds) > 0 ? Number(p.hours_norm_seconds) : NORM_DEFAULT;
+          return {
+            user_id: p.id,
+            full_name: p.full_name,
+            seconds: dossierSec,
+            internal_seconds: internalSec,
+            total_seconds: dossierSec + internalSec,
+            entries: Number(h?.entries) || 0,
+            norm_day_seconds: normDay,
+            norm_seconds: normDay * workdays,
+          };
+        }).sort((a, b) => b.total_seconds - a.total_seconds);
+        const normTotal = hoursByUser.reduce((s, u) => s + u.norm_seconds, 0);
+        const totalHoursAll = hoursByUser.reduce((s, u) => s + u.total_seconds, 0);
 
         return json({
           exercice, month, month_label: `${MONTHS[month - 1]} ${exercice}`,
@@ -4716,11 +6151,16 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
             tasks_late: (lateRows as any[]).length,
             docs_total: docsTotal, docs_received: docsReceived,
             hours_seconds: hoursSec,
+            hours_total_seconds: totalHoursAll,
+            hours_internal_seconds: Math.max(0, totalHoursAll - hoursSec),
+            hours_norm_seconds: normTotal,
+            hours_tolerance_seconds: 1800,
+            workdays,
             alerts_due: alerts.length, alerts_done: alerts.filter(a => a.done).length,
             verify_done: qualVerified, verify_returned: qualReturned,
             verify_score: qualTotal > 0 ? Math.round(qualVerified / qualTotal * 100) : null,
           },
-          hours_by_user: (hURows as any[]).map(r => ({ user_id: r.user_id, full_name: r.full_name, seconds: Number(r.secs) || 0, entries: Number(r.entries) || 0 })),
+          hours_by_user: hoursByUser,
           dossiers: dossierList,
           alerts,
           late_tasks: (lateRows as any[]).map(x => ({ label: x.label, due_date: x.due_date, status: x.status, dossier_label: x.dossier_label })),
@@ -4731,27 +6171,35 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
       if (path === '/api/org/comptables' && method === 'GET') {
         const user = await verifyOrgToken(request);
         if (!user || !isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert' }, 403);
-        const { results } = await env.DB.prepare("SELECT id, full_name, email, is_active, created_at, last_seen_at, role, role_label FROM org_users WHERE organization_id = ? AND role IN ('comptable','expert') ORDER BY full_name").bind(user.organization_id).all();
+        const { results } = await env.DB.prepare("SELECT id, full_name, email, is_active, created_at, last_seen_at, role, role_label, CASE WHEN ? THEN hourly_cost_cents ELSE NULL END AS hourly_cost_cents FROM org_users WHERE organization_id = ? AND role IN ('comptable','expert','manager') ORDER BY full_name").bind(isSupervisor(user.role) ? 1 : 0, user.organization_id).all();
         // Presence : derniere activite (< 3 min = connecte) + heures pointees du jour (journée locale TN = UTC+1)
         const { results: dayRows } = await env.DB.prepare("SELECT user_id, COALESCE(SUM(duration_seconds),0) AS secs FROM org_time_entries WHERE stopped_at IS NOT NULL AND started_at >= datetime('now','start of day','-60 minutes') GROUP BY user_id").all();
         const dayByUser = new Map((dayRows as any[]).map(r => [r.user_id, r.secs]));
+        // Temps interne (reunion, informatique, ...) pointe aujourd'hui
+        const { results: internalDayRows } = await env.DB.prepare("SELECT user_id, COALESCE(SUM(duration_seconds),0) AS secs FROM org_internal_time_entries WHERE stopped_at IS NOT NULL AND started_at >= datetime('now','start of day','-60 minutes') GROUP BY user_id").all();
+        const internalDayByUser = new Map((internalDayRows as any[]).map(r => [r.user_id, r.secs]));
         // Chrono en cours (1 requete pour tout le cabinet) : on ramene aussi le
         // libelle de la tâche pour afficher « ce qu'elle fait maintenant » sur la
         // carte elle-meme, sans ouvrir sa fiche (LEFT JOIN : un chrono ne doit pas
         // disparaitre si la tâche a ete supprimee).
-        const { results: running } = await env.DB.prepare('SELECT te.user_id, te.started_at, t.label AS task_label FROM org_time_entries te LEFT JOIN org_tasks t ON t.id = te.task_id WHERE te.stopped_at IS NULL').all();
-        const runByUser = new Map((running as any[]).map(r => [r.user_id, r]));
+        const { results: running } = await env.DB.prepare('SELECT te.user_id, te.task_id, te.started_at, t.label AS task_label, t.dossier_id AS dossier_id FROM org_time_entries te LEFT JOIN org_tasks t ON t.id = te.task_id WHERE te.stopped_at IS NULL').all();
+        const { results: runningInternal } = await env.DB.prepare('SELECT user_id, started_at, category AS task_label FROM org_internal_time_entries WHERE stopped_at IS NULL').all();
+        const runByUser = new Map<string, any>();
+        for (const r of running as any[]) runByUser.set(r.user_id, r);
+        for (const r of runningInternal as any[]) if (!runByUser.has(r.user_id)) runByUser.set(r.user_id, { ...r, task_label: r.task_label || 'Temps interne', dossier_id: null });
         const nowS = Math.floor(Date.now() / 1000);
         const parseUtc = (s: any) => s ? Math.floor(Date.parse(String(s).replace(' ', 'T') + 'Z') / 1000) : 0;
-        // Norme 8h30 uniquement lun-ven (heure locale TN = UTC+1) ; sam/dim = repos
+        // Norme par utilisateur (defaut 8h30 = 30600s) — Abla manager = 8h
+        const { results: normRows } = await env.DB.prepare('SELECT id, hours_norm_seconds FROM org_users WHERE organization_id = ?').bind(user.organization_id).all();
+        const normByUser = new Map((normRows as any[]).map(r => [r.id, Number(r.hours_norm_seconds) > 0 ? Number(r.hours_norm_seconds) : 30600]));
         const dowTn = new Date(Date.now() + 3600000).getUTCDay();
-        const normSec = (dowTn !== 0 && dowTn !== 6) ? 30600 : 0;
+        const normSecFor = (uid: string) => (dowTn !== 0 && dowTn !== 6) ? (normByUser.get(uid) || 30600) : 0;
         // 2 requetes groupees au lieu de 2 par comptable (19 requetes pour 8
         // comptables) : le plafond CPU du Worker gratuit se partage entre les
         // requetes concurrentes d'un isolat, d'ou des 503 "error code: 1102".
         const clientsByUid = new Map<string, any[]>();
         {
-          const { results: rows } = await env.DB.prepare("SELECT " + dossierComp() + " as uid, c.id, d.cached_progress FROM org_clients c LEFT JOIN org_dossiers d ON d.client_id = c.id AND d.status = 'en_cours' WHERE c.organization_id = ? AND c.deleted_at IS NULL AND " + dossierComp() + " IS NOT NULL").bind(user.organization_id).all();
+          const { results: rows } = await env.DB.prepare("SELECT " + dossierComp() + " as uid, c.id, d.cached_progress, " + ancientSql('d') + " as is_ancient FROM org_clients c LEFT JOIN org_dossiers d ON d.client_id = c.id AND d.status = 'en_cours' WHERE c.organization_id = ? AND c.deleted_at IS NULL AND " + dossierComp() + " IS NOT NULL").bind(user.organization_id).all();
           for (const r of rows as any[]) {
             const list = clientsByUid.get(r.uid);
             if (list) list.push(r); else clientsByUid.set(r.uid, [r]);
@@ -4759,7 +6207,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         }
         const tasksByUid = new Map<string, any[]>();
         {
-            const { results: rows } = await pgAll(env, "SELECT " + dossierComp() + " as uid, t.status, t.export_scope, t.month, t.due_date, c.export_status, d.exercice FROM org_tasks t JOIN org_dossiers d ON t.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id WHERE c.organization_id = ? AND c.deleted_at IS NULL AND " + dossierComp() + " IS NOT NULL AND d.status = 'en_cours' AND t.hidden = 0", user.organization_id);
+            const { results: rows } = await pgAll(env, "SELECT " + dossierComp() + " as uid, t.label, t.status, t.export_scope, t.month, t.due_date, c.export_status, d.exercice FROM org_tasks t JOIN org_dossiers d ON t.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id WHERE c.organization_id = ? AND c.deleted_at IS NULL AND " + dossierComp() + " IS NOT NULL AND d.status = 'en_cours' AND t.hidden = 0", user.organization_id);
           for (const r of rows as any[]) {
             const list = tasksByUid.get(r.uid);
             if (list) list.push(r); else tasksByUid.set(r.uid, [r]);
@@ -4788,6 +6236,8 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
           const vc = { validated: 0, pending: 0 };
           for (const t of taskStats as any[]) {
             if (t.status === 'fait') vc.validated++; else if (t.status === 'a_verifier') vc.pending++;
+            // Tâche unique d'exercice ancien : jamais dans l'avancement
+            if (t.label === ANCIENT_TASK_LABEL) continue;
             if (!exportScopeKeeps(t.export_scope, t.export_status)) continue;
             if (!inDashboardScope(t.month, t.exercice)) continue;
             s.total++; if (t.status === 'fait') s.fait++; else if (t.status === 'en_cours' || t.status === 'a_faire' || t.status === 'a_verifier') s.en_cours++; else if (t.status === 'bloque_client') s.bloque_client++;
@@ -4795,15 +6245,22 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
           }
           const runRow = runByUser.get(c.id);
           const runStart = parseUtc(runRow?.started_at);
+          // Garde-fou : l'affichage ne depasse jamais le plafond du jour.
+          const runElapsed = Math.max(0, runStart ? nowS - runStart : 0);
+          const ownNorm = normSecFor(c.id);
+          const ownCap = ownNorm > 0 ? ownNorm + DAY_TOLERANCE_SECONDS : null;
           const qual = qualByUid.get(c.id) || { verified: 0, returned: 0 };
           const qualTotal = qual.verified + qual.returned;
-          return { ...c, role: c.role_label || c.role, client_count: clients.length, avg_progress: clients.length > 0 ? Math.round(clients.reduce((sum: number, cl: any) => sum + (cl.cached_progress || 0), 0) / clients.length * 10) / 10 : 0, task_stats: s,
+          // Moyenne : les dossiers d'exercice ancien (avancement « — ») sont exclus
+          // du numerateur ET du denominateur
+          const progRows = clients.filter((cl: any) => !cl.is_ancient);
+          return { ...c, role: c.role_label || c.role, client_count: clients.length, avg_progress: progRows.length > 0 ? Math.round(progRows.reduce((sum: number, cl: any) => sum + (cl.cached_progress || 0), 0) / progRows.length * 10) / 10 : 0, task_stats: s,
             verify_counts: vc,
-            active_timer: runRow ? { task_label: runRow.task_label || 'Tâche', started_at: runRow.started_at } : null,
+            active_timer: runRow ? { task_label: runRow.task_label || 'Tâche', started_at: runRow.started_at, dossier_id: runRow.dossier_id || null, task_id: runRow.task_id || null, elapsed_seconds: ownCap === null ? runElapsed : Math.min(runElapsed, ownCap), over_limit: ownCap !== null && runElapsed > ownCap } : null,
             verify_stats: { verified: qual.verified, returned: qual.returned, score: qualTotal > 0 ? Math.round((qual.verified / qualTotal) * 100) : null },
             online: parseUtc(c.last_seen_at) >= nowS - 180,
-            worked_today_seconds: (Number(dayByUser.get(c.id)) || 0) + Math.max(0, runStart ? nowS - runStart : 0),
-            norm_seconds: normSec };
+            worked_today_seconds: Math.min((Number(dayByUser.get(c.id)) || 0) + (Number(internalDayByUser.get(c.id)) || 0) + runElapsed, ownCap === null ? Infinity : ownCap),
+            norm_seconds: ownNorm };
         });
         return json(enriched);
       }
@@ -4811,10 +6268,11 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
       if (path === '/api/org/comptables' && method === 'POST') {
         const user = await verifyOrgToken(request);
         if (!user || !isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert' }, 403);
-        const { full_name, email, password, role } = await request.json() as any;
+        const { full_name, email, password, role, hourly_cost_cents } = await request.json() as any;
         if (!full_name || !email || !password) return json({ error: 'Nom, email et mot de passe requis' }, 400);
         if (password.length < 12) return json({ error: 'Le mot de passe doit faire au moins 12 caractères' }, 400);
         if (role !== undefined && !['comptable', 'manager', 'expert'].includes(role)) return json({ error: 'Rôle invalide (comptable, manager ou expert)' }, 400);
+        if (hourly_cost_cents !== undefined && hourly_cost_cents !== null && (!Number.isInteger(hourly_cost_cents) || hourly_cost_cents < 0 || hourly_cost_cents > 100000000)) return json({ error: 'Coût horaire invalide (centimes)' }, 400);
         const existing = await env.DB.prepare('SELECT id FROM org_users WHERE email = ?').bind(email).first();
         if (existing) return json({ error: 'Cet email est déjà utilisé' }, 409);
         const effRole: string = ['manager', 'expert'].includes(role) ? role : 'comptable';
@@ -4822,7 +6280,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const salt = crypto.randomUUID().slice(0, 16);
         const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + ':' + password));
         const hashHex = Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
-        await env.DB.prepare('INSERT INTO org_users (id, organization_id, full_name, email, password_hash, role, role_label, must_change_password) VALUES (?, ?, ?, ?, ?, ?, ?, 1)').bind(id, user.organization_id, full_name, email, salt + ':' + hashHex, effRole === 'comptable' ? 'comptable' : 'expert', effRole === 'manager' ? 'manager' : null).run();
+        await env.DB.prepare('INSERT INTO org_users (id, organization_id, full_name, email, password_hash, role, role_label, must_change_password, hourly_cost_cents) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)').bind(id, user.organization_id, full_name, email, salt + ':' + hashHex, effRole === 'comptable' ? 'comptable' : 'expert', effRole === 'manager' ? 'manager' : null, hourly_cost_cents ?? null).run();
         if (effRole !== 'comptable') {
           await env.DB.prepare("INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, 'user_role_changed', 'user', ?, ?)").bind(genId(), user.organization_id, user.id, user.full_name, id, JSON.stringify({ old: 'comptable', new: effRole, created: true })).run();
         }
@@ -4833,10 +6291,11 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
       if (orgCompToggleMatch && method === 'PATCH') {
         const user = await verifyOrgToken(request);
         if (!user || !isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert' }, 403);
-        const { is_active, full_name, email, password, role } = await request.json() as any;
-        const target = await env.DB.prepare("SELECT id, role, role_label, is_active FROM org_users WHERE id = ? AND organization_id = ? AND role IN ('comptable','expert')").bind(orgCompToggleMatch[1], user.organization_id).first() as any;
+        const { is_active, full_name, email, password, role, hourly_cost_cents } = await request.json() as any;
+        const target = await env.DB.prepare("SELECT id, role, role_label, is_active, hourly_cost_cents FROM org_users WHERE id = ? AND organization_id = ? AND role IN ('comptable','expert','manager')").bind(orgCompToggleMatch[1], user.organization_id).first() as any;
         if (!target) return json({ error: 'Comptable non trouvé' }, 404);
         if (target.id === user.id) return json({ error: 'Impossible de modifier son propre compte' }, 400);
+        if (hourly_cost_cents !== undefined && hourly_cost_cents !== null && (!Number.isInteger(hourly_cost_cents) || hourly_cost_cents < 0 || hourly_cost_cents > 100000000)) return json({ error: 'Coût horaire invalide (centimes)' }, 400);
         const curEff: string = target.role_label || target.role;
         let newEff: string | null = null;
         if (role !== undefined) {
@@ -4853,6 +6312,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const sets: string[] = [];
         const binds: any[] = [];
         if (is_active !== undefined) { sets.push('is_active = ?'); binds.push(is_active ? 1 : 0); }
+        if (hourly_cost_cents !== undefined) { sets.push('hourly_cost_cents = ?'); binds.push(hourly_cost_cents === null || hourly_cost_cents === '' ? null : Number(hourly_cost_cents)); }
         if (newEff !== null) {
           sets.push('role = ?', 'role_label = ?');
           binds.push(newEff === 'comptable' ? 'comptable' : 'expert', newEff === 'manager' ? 'manager' : null);
@@ -4881,6 +6341,9 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         }
         if (sets.length === 0) return json({ error: 'Aucun champ à mettre à jour' }, 400);
         await env.DB.prepare(`UPDATE org_users SET ${sets.join(', ')} WHERE id = ?`).bind(...binds, orgCompToggleMatch[1]).run();
+        if (hourly_cost_cents !== undefined) {
+          await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'hourly_cost_updated', 'user', target.id, JSON.stringify({ old_hourly_cost_cents: target.hourly_cost_cents ?? null, new_hourly_cost_cents: hourly_cost_cents === null || hourly_cost_cents === '' ? null : Number(hourly_cost_cents) })).run();
+        }
         if (newEff !== null && newEff !== curEff) {
           await env.DB.prepare("INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, 'user_role_changed', 'user', ?, ?)").bind(genId(), user.organization_id, user.id, user.full_name, target.id, JSON.stringify({ old: curEff, new: newEff })).run();
         }
@@ -4917,28 +6380,48 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const comptable = await env.DB.prepare('SELECT id, full_name, email, is_active, created_at, last_seen_at FROM org_users WHERE id = ? AND organization_id = ?').bind(compId, user.organization_id).first() as any;
         if (!comptable) return json({ error: 'Comptable non trouvé' }, 404);
         // All dossiers assigned to this comptable
-        const { results: dossiers } = await env.DB.prepare('SELECT d.*, c.name as client_name FROM org_dossiers d JOIN org_clients c ON d.client_id = c.id WHERE ' + dossierComp() + ' = ? AND c.organization_id = ? ORDER BY d.exercice DESC, c.name').bind(compId, user.organization_id).all();
+        const { results: dossiers } = await env.DB.prepare('SELECT d.*, ' + ancientSql('d') + ' as is_ancient, c.name as client_name FROM org_dossiers d JOIN org_clients c ON d.client_id = c.id WHERE ' + dossierComp() + ' = ? AND c.organization_id = ? ORDER BY d.exercice DESC, c.name').bind(compId, user.organization_id).all();
         // Enrich dossiers with task stats
-        const enrichedDossiers = await Promise.all(dossiers.map(async (d: any) => {
-          const { results: tasks } = await env.DB.prepare('SELECT t.status, t.export_scope, t.month, c.export_status, COALESCE(t.total_time_seconds, 0) as total_time FROM org_tasks t JOIN org_dossiers d2 ON t.dossier_id = d2.id JOIN org_clients c ON d2.client_id = c.id WHERE t.dossier_id = ? AND t.hidden = 0').bind(d.id).all();
+        // Une seule requete pour toutes les taches (au lieu d'une par dossier) : le
+        // plafond CPU du Worker gratuit (10 ms) est depasse par le N+1 et la fiche
+        // renvoyait une erreur 503 -> "Comptable non trouve" cote front.
+        const tasksByDossier = new Map<string, any[]>();
+        for (const d of dossiers as any[]) tasksByDossier.set(d.id, []);
+        for (const chunk of chunkIds((dossiers as any[]).map((d: any) => d.id))) {
+          if (!chunk.length) continue;
+          const { results: taskRows } = await env.DB.prepare(
+            `SELECT t.dossier_id, t.label, t.status, t.export_scope, t.month, c.export_status, COALESCE(t.total_time_seconds, 0) as total_time FROM org_tasks t JOIN org_dossiers d2 ON t.dossier_id = d2.id JOIN org_clients c ON d2.client_id = c.id WHERE t.hidden = 0 AND t.dossier_id IN (${chunk.map(() => '?').join(',')})`,
+          ).bind(...chunk).all();
+          for (const row of taskRows as any[]) {
+            const list = tasksByDossier.get(row.dossier_id);
+            if (list) list.push(row);
+          }
+        }
+        const enrichedDossiers = (dossiers as any[]).map((d: any) => {
+          const tasks = tasksByDossier.get(d.id) || [];
           const s = { total: 0, fait: 0, en_cours: 0, bloque_client: 0 };
           let totalTime = 0;
           for (const t of tasks as any[]) {
             if (!exportScopeKeeps(t.export_scope, t.export_status)) continue;
             // Temps passe : toutes periodes confondues ; avancement : mois ecoules
             totalTime += t.total_time || 0;
+            // Tâche unique d'exercice ancien : heures comptées, avancement non
+            if (t.label === ANCIENT_TASK_LABEL) continue;
             if (!monthInScope(t.month, d.exercice)) continue;
             s.total++; if (t.status === 'fait') s.fait++; else if (t.status === 'en_cours' || t.status === 'a_faire' || t.status === 'a_verifier') s.en_cours++; else if (t.status === 'bloque_client') s.bloque_client++;
           }
-          return { ...d, task_stats: s, progress: s.total > 0 ? Math.round(s.fait / s.total * 1000) / 10 : 0, total_time_seconds: totalTime };
-        }));
+          return { ...d, task_stats: s, progress: d.is_ancient ? null : (s.total > 0 ? Math.round(s.fait / s.total * 1000) / 10 : 0), total_time_seconds: totalTime };
+        });
         // All tasks modified by this comptable
         const { results: myTasks } = await env.DB.prepare('SELECT t.*, d.exercice, c.name as client_name FROM org_tasks t JOIN org_dossiers d ON t.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id WHERE t.updated_by = ? AND t.hidden = 0 ORDER BY t.updated_at DESC LIMIT 50').bind(compId).all();
         // All notes written by this comptable
         const { results: myNotes } = await env.DB.prepare('SELECT n.*, d.exercice, c.name as client_name FROM org_notes n JOIN org_dossiers d ON n.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id WHERE n.user_id = ? ORDER BY n.created_at DESC LIMIT 50').bind(compId).all();
         // Time entries breakdown
-        const { results: timeEntries } = await env.DB.prepare('SELECT te.*, t.label as task_label, d.exercice, c.name as client_name FROM org_time_entries te JOIN org_tasks t ON te.task_id = t.id JOIN org_dossiers d ON t.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id WHERE te.user_id = ? ORDER BY te.started_at DESC').bind(compId).all();
+        const { results: timeEntries } = await env.DB.prepare("SELECT te.*, COALESCE(t.label, 'Tâche supprimée') as task_label, d.exercice, c.name as client_name FROM org_time_entries te LEFT JOIN org_tasks t ON te.task_id = t.id JOIN org_dossiers d ON te.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id WHERE te.user_id = ? ORDER BY te.started_at DESC").bind(compId).all();
         const totalTimeEntries = timeEntries.reduce((sum: number, te: any) => sum + (te.duration_seconds || 0), 0);
+        // Temps interne (reunions, informatique...) : compte dans les heures personnelles du comptable
+        const internalRow = await env.DB.prepare('SELECT COALESCE(SUM(duration_seconds), 0) AS secs FROM org_internal_time_entries WHERE user_id = ? AND stopped_at IS NOT NULL').bind(compId).first() as any;
+        const totalInternalSeconds = Number(internalRow?.secs) || 0;
         // Time by dossier : temps TOTAL cumulé sur chaque dossier (toutes personnes — chrono, auto-stop, saisie manuelle)
         const timeByDossier: Record<string, { client_name: string; exercice: number; seconds: number }> = {};
         const { results: taskTimes } = await env.DB.prepare('SELECT t.dossier_id, COALESCE(SUM(t.total_time_seconds), 0) as seconds, d.exercice, c.name as client_name FROM org_tasks t JOIN org_dossiers d ON t.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id WHERE ' + dossierComp() + ' = ? AND c.organization_id = ? GROUP BY t.dossier_id, d.exercice, c.name HAVING COALESCE(SUM(t.total_time_seconds), 0) > 0').bind(compId, user.organization_id).all();
@@ -4952,7 +6435,9 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         // KPIs
         const totalDossiers = enrichedDossiers.length;
         const enCoursDossiers = enrichedDossiers.filter(d => d.status === 'en_cours').length;
-        const avgProgress = totalDossiers > 0 ? Math.round(enrichedDossiers.reduce((s, d) => s + (d.progress || 0), 0) / totalDossiers * 10) / 10 : 0;
+        // Avancement moyen : exclut les dossiers d'exercice ancien (progress null)
+        const progDossiers = enrichedDossiers.filter(d => d.progress !== null);
+        const avgProgress = progDossiers.length > 0 ? Math.round(progDossiers.reduce((s, d) => s + (d.progress || 0), 0) / progDossiers.length * 10) / 10 : 0;
         const tasksDone = myTasks.filter(t => t.status === 'fait').length;
         const totalNotes = myNotes.length;
         const blockedTasks = enrichedDossiers.reduce((s, d) => s + (d.task_stats?.bloque_client || 0), 0);
@@ -4964,6 +6449,8 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
           time_entries: timeEntries,
           time_by_dossier: Object.values(timeByDossier),
           total_time_seconds: totalTimeEntries,
+          internal_time_seconds: totalInternalSeconds,
+          total_with_internal_seconds: totalTimeEntries + totalInternalSeconds,
           audit_log: auditLog,
           active_timer: activeTimer || null,
           kpis: { total_dossiers: totalDossiers, en_cours: enCoursDossiers, avg_progress: avgProgress, tasks_done: tasksDone, total_notes: totalNotes, blocked_tasks: blockedTasks },
@@ -4974,11 +6461,12 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
       if (path === '/api/org/dossiers' && method === 'GET') {
         const user = await verifyOrgToken(request);
         if (!user || !isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert' }, 403);
+        const includeCost = new URL(request.url).searchParams.get('cost') === '1';
         // Securite au chargement : ouverture du nouvel exercice si le cron du 1er janvier a rate
         await ensureCurrentExercice(env, user.organization_id);
         const exParam = new URL(request.url).searchParams.get('exercice');
         const exSel = exParam ? Number(exParam) : null;
-        const { results } = await env.DB.prepare(`SELECT d.*, c.name as client_name, c.export_status, u.full_name as comptable_name, u.id as comptable_id FROM org_dossiers d JOIN org_clients c ON d.client_id = c.id LEFT JOIN org_users u ON ` + dossierComp() + ` = u.id WHERE c.organization_id = ? AND c.deleted_at IS NULL${exSel ? ' AND d.exercice = ?' : ''} ORDER BY d.exercice DESC, c.name`).bind(user.organization_id, ...(exSel ? [exSel] : [])).all();
+        const { results } = await env.DB.prepare(`SELECT d.*, ` + ancientSql('d') + ` as is_ancient, c.name as client_name, c.export_status, u.full_name as comptable_name, u.id as comptable_id FROM org_dossiers d JOIN org_clients c ON d.client_id = c.id LEFT JOIN org_users u ON ` + dossierComp() + ` = u.id WHERE c.organization_id = ? AND c.deleted_at IS NULL${exSel ? ' AND d.exercice = ?' : ''} ORDER BY d.exercice DESC, c.name`).bind(user.organization_id, ...(exSel ? [exSel] : [])).all();
         // UNE requete pour les taches de tous les dossiers, au lieu d'une par
         // dossier (70 requetes pour 69 dossiers). Le plafond CPU du Worker
         // gratuit (10 ms) se partage entre les requetes concurrentes d'un
@@ -4986,8 +6474,9 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const tasksByDossier = new Map<string, any[]>();
         for (const d of results as any[]) tasksByDossier.set(d.id, []);
         for (const chunk of chunkIds(results.map((d: any) => d.id))) {
+          if (!chunk.length) continue;
           const { results: tasks } = await env.DB.prepare(
-            `SELECT t.dossier_id, t.status, t.export_scope, t.month, COALESCE(t.total_time_seconds, 0) as total_time FROM org_tasks t WHERE t.hidden = 0 AND t.dossier_id IN (${chunk.map(() => '?').join(',')})`,
+            `SELECT t.id, t.dossier_id, t.label, t.status, t.export_scope, t.month, t.norm_seconds, COALESCE(t.total_time_seconds, 0) as total_time FROM org_tasks t WHERE t.hidden = 0 AND t.dossier_id IN (${chunk.map(() => '?').join(',')})`,
           ).bind(...chunk).all();
           for (const t of tasks as any[]) tasksByDossier.get(t.dossier_id)!.push(t);
         }
@@ -4999,13 +6488,105 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
             if (!exportScopeKeeps(t.export_scope, d.export_status)) continue;
             // Temps passe : mesure reelle du travail, toutes periodes confondues
             totalTime += t.total_time || 0;
+            // Tâche unique d'exercice ancien : heures comptées, avancement non
+            if (t.label === ANCIENT_TASK_LABEL) continue;
             // Avancement : seuls les mois deja ecoules comptent (voir monthInScope)
             if (!monthInScope(t.month, d.exercice, currentMonthTn, currentYearTn)) continue;
             s.total++; if (t.status === 'fait') s.fait++; else if (t.status === 'en_cours' || t.status === 'a_faire' || t.status === 'a_verifier') s.en_cours++; else if (t.status === 'bloque_client') s.bloque_client++;
           }
-          return { ...d, task_stats: s, progress: s.total > 0 ? Math.round(s.fait / s.total * 1000) / 10 : 0, total_time_seconds: totalTime };
+          return { ...d, task_stats: s, progress: d.is_ancient ? null : (s.total > 0 ? Math.round(s.fait / s.total * 1000) / 10 : 0), total_time_seconds: totalTime };
         });
+        const actualHoursByDossier = new Map<string, Map<string, { full_name: string; seconds: number; hourly_cost_cents: number | null }>>();
+        const partByDossier = new Map<string, { entreprise: number; comptable: number }>();
+        const customNormsByDossier = new Map<string, Map<string, number>>();
+        const billingByDossier = new Map<string, any>();
+        for (const chunk of chunkIds((results as any[]).map((d: any) => d.id))) {
+          if (!chunk.length) continue;
+          const marks = chunk.map(() => '?').join(',');
+          const [{ results: norms }, { results: billings }] = await Promise.all([
+            env.DB.prepare(`SELECT dossier_id, task_label, norm_seconds FROM org_dossier_task_norms WHERE dossier_id IN (${marks})`).bind(...chunk).all(),
+            env.DB.prepare(`SELECT dossier_id, quoted_cents, invoiced_cents, collected_cents, note, updated_at FROM org_dossier_billing WHERE dossier_id IN (${marks})`).bind(...chunk).all(),
+          ]);
+          for (const n of norms as any[]) {
+            const byLabel = customNormsByDossier.get(n.dossier_id) || new Map<string, number>();
+            byLabel.set(n.task_label, Number(n.norm_seconds));
+            customNormsByDossier.set(n.dossier_id, byLabel);
+          }
+          for (const b of billings as any[]) billingByDossier.set(b.dossier_id, b);
+        }
+        if (includeCost) {
+          const taskIds = (results as any[]).flatMap((d: any) => (tasksByDossier.get(d.id) || []).map((t: any) => t.id));
+          const costsByDossier = new Map<string, { seconds: number; cost_cents: number; complete: boolean }>();
+          for (const chunk of chunkIds(taskIds)) {
+            if (!chunk.length) continue;
+            const { results: entries } = await env.DB.prepare(
+              `SELECT te.dossier_id, te.task_id, te.user_id, te.duration_seconds, 'comptable' AS task_part, u.full_name, u.role, u.role_label, u.hourly_cost_cents FROM org_time_entries te JOIN org_users u ON u.id = te.user_id LEFT JOIN org_tasks t ON t.id = te.task_id WHERE te.stopped_at IS NOT NULL AND te.dossier_id IN (${chunk.map(() => '?').join(',')})`,
+            ).bind(...chunk).all();
+            for (const e of entries as any[]) {
+              const people = actualHoursByDossier.get(e.dossier_id) || new Map();
+              const person = people.get(e.user_id) || { full_name: e.full_name, role: e.role_label || e.role, seconds: 0, hourly_cost_cents: e.hourly_cost_cents == null ? null : Number(e.hourly_cost_cents) };
+              person.seconds += Number(e.duration_seconds) || 0;
+              people.set(e.user_id, person);
+              actualHoursByDossier.set(e.dossier_id, people);
+              const prev = costsByDossier.get(e.dossier_id) || { seconds: 0, cost_cents: 0, complete: true };
+              const secs = Number(e.duration_seconds) || 0;
+              prev.seconds += secs;
+              if (e.hourly_cost_cents == null) prev.complete = false;
+              else if (prev.complete) prev.cost_cents += Math.round(Number(e.hourly_cost_cents) * secs / 3600);
+              costsByDossier.set(e.dossier_id, prev);
+              const p = partByDossier.get(e.dossier_id) || { entreprise: 0, comptable: 0 };
+              p.comptable += secs;
+              partByDossier.set(e.dossier_id, p);
+            }
+          }
+          for (const d of enriched as any[]) {
+            const c = costsByDossier.get(d.id);
+            d.time_cost_cents = c?.complete ? (c?.cost_cents || 0) : null;
+            d.time_cost_complete = !!c && c.complete;
+            d.time_by_part = { entreprise: 0, comptable: partByDossier.get(d.id)?.comptable || 0 };
+            const people = actualHoursByDossier.get(d.id) || new Map();
+            d.time_by_person = [...people.entries()].map(([user_id, p]) => ({ user_id, ...p, cost_cents: p.hourly_cost_cents == null ? null : Math.round(p.hourly_cost_cents * p.seconds / 3600) }));
+            d.task_norm_seconds_total = (tasksByDossier.get(d.id) || []).reduce((sum: number, t: any) => sum + (Number(customNormsByDossier.get(d.id)?.get(t.label) ?? t.norm_seconds) || 0), 0);
+            d.billing = billingByDossier.get(d.id) || null;
+          }
+        } else {
+          for (const d of enriched as any[]) {
+            d.time_by_part = { entreprise: 0, comptable: 0 };
+            d.time_cost_cents = null;
+            d.time_cost_complete = false;
+            d.time_by_person = [];
+            d.task_norm_seconds_total = (tasksByDossier.get(d.id) || []).reduce((sum: number, t: any) => sum + (Number(customNormsByDossier.get(d.id)?.get(t.label) ?? t.norm_seconds) || 0), 0);
+            d.billing = billingByDossier.get(d.id) || null;
+          }
+        }
         return json(enriched);
+      }
+
+      // Saisie honoraires client : superviseurs uniquement. Coût salarial reste calcul séparé.
+      const orgBillingMatch = path.match(/^\/api\/org\/dossiers\/([^/]+)\/billing$/);
+      if (orgBillingMatch && method === 'PUT') {
+        const user = await verifyOrgToken(request);
+        if (!user) return json({ error: 'Non autorisé' }, 401);
+        if (!isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert/manager' }, 403);
+        const dossierId = orgBillingMatch[1];
+        const dossier = await env.DB.prepare('SELECT d.id FROM org_dossiers d JOIN org_clients c ON c.id = d.client_id WHERE d.id = ? AND c.organization_id = ?').bind(dossierId, user.organization_id).first();
+        if (!dossier) return json({ error: 'Dossier non trouvé' }, 404);
+        const body = await request.json() as any;
+        const money = (v: any, label: string) => {
+          if (v === undefined || v === null || v === '') return null;
+          const n = Number(v);
+          if (!Number.isSafeInteger(n) || n < 0 || n > 100000000000) throw new Error(`${label} invalide`);
+          return n;
+        };
+        let invoiced: number | null;
+        try {
+          invoiced = money(body.invoiced_cents, 'Facturé');
+        } catch (e: any) { return json({ error: e.message }, 400); }
+        const note = body.note == null ? null : String(body.note).trim().slice(0, 500);
+        const old = await env.DB.prepare('SELECT invoiced_cents, note FROM org_dossier_billing WHERE dossier_id = ?').bind(dossierId).first() as any;
+        await env.DB.prepare("INSERT INTO org_dossier_billing (dossier_id, invoiced_cents, note, updated_by, updated_at) VALUES (?, ?, ?, ?, datetime('now')) ON CONFLICT(dossier_id) DO UPDATE SET invoiced_cents=excluded.invoiced_cents, note=excluded.note, updated_by=excluded.updated_by, updated_at=excluded.updated_at").bind(dossierId, invoiced, note, user.id).run();
+        await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'dossier_billing_updated', 'dossier', dossierId, JSON.stringify({ old: old || null, new: { invoiced_cents: invoiced, note } })).run();
+        return json({ ok: true, billing: { dossier_id: dossierId, invoiced_cents: invoiced, note } });
       }
 
       // --- ORG: RECHERCHE GLOBALE (clients, dossiers, taches, documents, notes) ---
@@ -5032,7 +6613,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
 
         const bD: any[] = [user.organization_id, like, like, ...(sup ? [] : [user.id, user.id])];
         const { results: dossiers } = await env.DB.prepare(
-          `SELECT d.id, d.exercice, d.status, d.cached_progress, c.name as client_name
+          `SELECT d.id, d.exercice, d.status, d.cached_progress, ` + ancientSql('d') + ` as is_ancient, c.name as client_name
            FROM org_dossiers d JOIN org_clients c ON c.id = d.client_id
            WHERE c.organization_id = ? AND (c.name LIKE ? OR d.id LIKE ?)${scopeDos}
            ORDER BY (d.status = 'en_cours') DESC, d.exercice DESC, c.name LIMIT 6`
@@ -5108,16 +6689,23 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         const user = await verifyOrgToken(request);
         if (!user) return json({ error: 'Non autorisé' }, 401);
         const { results } = await env.DB.prepare('SELECT t.*, u.full_name as assigned_comptable_name, cl.name as client_name FROM org_task_templates t LEFT JOIN org_users u ON t.assigned_comptable_id = u.id LEFT JOIN org_clients cl ON t.client_id = cl.id WHERE t.organization_id = ? ORDER BY t.order_index').bind(user.organization_id).all();
+        for (const t of results as any[]) {
+          let ids: string[] = [];
+          try { ids = t.client_ids ? JSON.parse(t.client_ids) : []; } catch { ids = []; }
+          t.client_ids = Array.isArray(ids) ? ids : [];
+        }
         return json(results);
       }
       if (path === '/api/org/templates' && method === 'POST') {
         const user = await verifyOrgToken(request);
         if (!user || !isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert' }, 403);
-        const { label, requires_document, assigned_comptable_id, frequency, export_scope, month, client_id } = await request.json() as any;
+        const { label, requires_document, assigned_comptable_id, frequency, export_scope, month, client_id, norm_seconds, part } = await request.json() as any;
         if (!label) return json({ error: 'Libellé requis' }, 400);
         if (export_scope !== undefined && export_scope !== null && !Array.isArray(export_scope)) return json({ error: 'Portée export invalide' }, 400);
         if (Array.isArray(export_scope) && export_scope.some((s: any) => !EXPORT_STATUSES.includes(s))) return json({ error: 'Portée export invalide' }, 400);
         if (month !== undefined && month !== null && (!Number.isInteger(month) || month < 1 || month > 12)) return json({ error: 'Mois invalide (1 à 12)' }, 400);
+        if (norm_seconds !== undefined && norm_seconds !== null && (!Number.isInteger(norm_seconds) || norm_seconds < 60 || norm_seconds > 86400 * 30)) return json({ error: 'Norme invalide (de 1 minute à 30 jours)' }, 400);
+        if (part !== undefined && part !== null && part !== 'comptable') return json({ error: 'La partie disponible est Comptable' }, 400);
         if (frequency !== undefined && frequency !== 'mensuelle' && frequency !== 'trimestrielle' && frequency !== 'annuelle') {
           return json({ error: 'Fréquence invalide' }, 400);
         }
@@ -5127,30 +6715,40 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         }
         const tmplFreq = frequency === 'mensuelle' || frequency === 'trimestrielle' ? frequency : 'annuelle';
         if (assigned_comptable_id) {
-          const comp = await env.DB.prepare('SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND role = ?').bind(assigned_comptable_id, user.organization_id, 'comptable').first();
+          const comp = await env.DB.prepare("SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND (role = ? OR role_label = 'manager')").bind(assigned_comptable_id, user.organization_id, 'comptable').first();
           if (!comp) return json({ error: 'Comptable introuvable' }, 400);
         }
-        const { results: maxOrder } = await env.DB.prepare('SELECT MAX(order_index) as mx FROM org_task_templates WHERE organization_id = ?').bind(user.organization_id).all() as any[];
+        const maxOrder = await env.DB.prepare('SELECT MAX(order_index) as mx FROM org_task_templates WHERE organization_id = ?').bind(user.organization_id).first() as any;
         const id = genId();
-        await env.DB.prepare('INSERT INTO org_task_templates (id, organization_id, label, order_index, requires_document, assigned_comptable_id, frequency, export_scope, month, client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id, user.organization_id, label, (maxOrder[0]?.mx || 0) + 1, requires_document ? 1 : 0, assigned_comptable_id || null, tmplFreq, export_scope === undefined ? null : parseExportScope(export_scope), month ?? null, client_id || null).run();
-        return json({ id, label, assigned_comptable_id: assigned_comptable_id || null, frequency: tmplFreq, export_scope: export_scope === undefined ? null : parseExportScope(export_scope), month: month ?? null, client_id: client_id || null }, 201);
+        await env.DB.prepare('INSERT INTO org_task_templates (id, organization_id, label, order_index, requires_document, assigned_comptable_id, frequency, export_scope, month, client_id, norm_seconds, part) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(id, user.organization_id, label, (maxOrder?.mx || 0) + 1, requires_document ? 1 : 0, assigned_comptable_id || null, tmplFreq, export_scope === undefined ? null : parseExportScope(export_scope), month ?? null, client_id || null, norm_seconds ?? null, part || 'comptable').run();
+        return json({ id, label, assigned_comptable_id: assigned_comptable_id || null, frequency: tmplFreq, export_scope: export_scope === undefined ? null : parseExportScope(export_scope), month: month ?? null, client_id: client_id || null, norm_seconds: norm_seconds ?? null, part: part || 'comptable' }, 201);
       }
       const orgTmplMatch = path.match(/^\/api\/org\/templates\/([^/]+)$/);
       if (orgTmplMatch && method === 'PATCH') {
         const user = await verifyOrgToken(request);
         if (!user || !isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert' }, 403);
-        const { assigned_comptable_id, label, requires_document, frequency, export_scope, month, client_id } = await request.json() as any;
+        const { assigned_comptable_id, label, requires_document, frequency, export_scope, month, client_id, client_ids, norm_seconds, part } = await request.json() as any;
         const tmpl = await env.DB.prepare('SELECT * FROM org_task_templates WHERE id = ? AND organization_id = ?').bind(orgTmplMatch[1], user.organization_id).first() as any;
         if (!tmpl) return json({ error: 'Modèle non trouvé' }, 404);
         if (month !== undefined && month !== null && (!Number.isInteger(month) || month < 1 || month > 12)) return json({ error: 'Mois invalide (1 à 12)' }, 400);
+        if (norm_seconds !== undefined && norm_seconds !== null && (!Number.isInteger(norm_seconds) || norm_seconds < 60 || norm_seconds > 86400 * 30)) return json({ error: 'Norme invalide (de 1 minute à 30 jours)' }, 400);
+        if (part !== undefined && part !== null && part !== 'comptable') return json({ error: 'La partie disponible est Comptable' }, 400);
         if (export_scope !== undefined && export_scope !== null && !Array.isArray(export_scope)) return json({ error: 'Portée export invalide' }, 400);
         if (Array.isArray(export_scope) && export_scope.some((s: any) => !EXPORT_STATUSES.includes(s))) return json({ error: 'Portée export invalide' }, 400);
         if (client_id !== undefined && client_id !== null) {
           const cl = await env.DB.prepare('SELECT id FROM org_clients WHERE id = ? AND organization_id = ?').bind(client_id, user.organization_id).first();
           if (!cl) return json({ error: 'Client introuvable' }, 400);
         }
+        if (client_ids !== undefined) {
+          if (!Array.isArray(client_ids) || client_ids.some((id: any) => typeof id !== 'string')) return json({ error: 'Liste d’entreprises invalide' }, 400);
+          const ids = [...new Set(client_ids as string[])];
+          if (ids.length) {
+            const { results: validClients } = await env.DB.prepare(`SELECT id FROM org_clients WHERE organization_id = ? AND id IN (${ids.map(() => '?').join(',')})`).bind(user.organization_id, ...ids).all();
+            if ((validClients as any[]).length !== ids.length) return json({ error: 'Une entreprise sélectionnée est introuvable' }, 400);
+          }
+        }
         if (assigned_comptable_id !== undefined && assigned_comptable_id !== null) {
-          const comp = await env.DB.prepare('SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND role = ?').bind(assigned_comptable_id, user.organization_id, 'comptable').first();
+          const comp = await env.DB.prepare("SELECT id FROM org_users WHERE id = ? AND organization_id = ? AND (role = ? OR role_label = 'manager')").bind(assigned_comptable_id, user.organization_id, 'comptable').first();
           if (!comp) return json({ error: 'Comptable introuvable' }, 400);
         }
         const updates: string[] = [];
@@ -5159,6 +6757,12 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         if (label !== undefined && label.trim()) { updates.push('label = ?'); binds.push(label.trim()); }
         if (requires_document !== undefined) { updates.push('requires_document = ?'); binds.push(requires_document ? 1 : 0); }
         if (client_id !== undefined) { updates.push('client_id = ?'); binds.push(client_id || null); }
+        if (client_ids !== undefined) {
+          const ids = [...new Set(client_ids as string[])];
+          updates.push('client_ids = ?'); binds.push(ids.length ? JSON.stringify(ids) : null);
+          // An older single-company filter must not override the multi-select.
+          if (client_id === undefined) { updates.push('client_id = ?'); binds.push(null); }
+        }
         if (frequency !== undefined) {
           if (frequency !== 'mensuelle' && frequency !== 'trimestrielle' && frequency !== 'annuelle') return json({ error: 'Fréquence invalide' }, 400);
           updates.push('frequency = ?'); binds.push(frequency);
@@ -5167,11 +6771,92 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         }
         if (export_scope !== undefined) { updates.push('export_scope = ?'); binds.push(parseExportScope(export_scope)); }
         if (month !== undefined) { updates.push('month = ?'); binds.push(month || null); }
+        if (norm_seconds !== undefined) { updates.push('norm_seconds = ?'); binds.push(norm_seconds || null); }
+        if (part !== undefined) { updates.push('part = ?'); binds.push('comptable'); }
         if (updates.length === 0) return json({ error: 'Rien à modifier' }, 400);
         binds.push(orgTmplMatch[1], user.organization_id);
         await env.DB.prepare(`UPDATE org_task_templates SET ${updates.join(', ')} WHERE id = ? AND organization_id = ?`).bind(...binds).run();
-        await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'template_updated', 'template', orgTmplMatch[1], JSON.stringify({ assigned_comptable_id: assigned_comptable_id !== undefined ? (assigned_comptable_id || null) : undefined, label, requires_document, frequency, month, client_id })).run();
+        // Propagate changed template attributes to matching tasks already present
+        // in dossiers for the selected companies. Keep task progress/status/time.
+        const propagatePart = client_ids !== undefined || client_id !== undefined || norm_seconds !== undefined || frequency !== undefined || month !== undefined;
+        if (propagatePart) {
+          const latest = await env.DB.prepare('SELECT * FROM org_task_templates WHERE id = ? AND organization_id = ?').bind(orgTmplMatch[1], user.organization_id).first() as any;
+          let targetClientIds: string[] = [];
+          try { targetClientIds = latest.client_ids ? JSON.parse(latest.client_ids) : []; } catch { targetClientIds = []; }
+          if (!Array.isArray(targetClientIds) || !targetClientIds.length) targetClientIds = latest.client_id ? [latest.client_id] : [];
+          const targetIds = [...new Set([...(targetClientIds || []), ...(client_ids || []), ...(client_id ? [client_id] : [])])];
+          if (targetIds.length) {
+            for (const ids of chunkIds(targetIds)) {
+              if (!ids.length) continue;
+              const marks = ids.map(() => '?').join(',');
+              const taskUpdates: string[] = ['part = ?'];
+              const taskBinds: any[] = ['comptable'];
+              if (norm_seconds !== undefined) { taskUpdates.push('norm_seconds = ?'); taskBinds.push(latest.norm_seconds ?? null); }
+              if (frequency !== undefined || month !== undefined) {
+                const months: (number | null)[] = latest.month ? [latest.month]
+                  : latest.frequency === 'mensuelle' ? [1,2,3,4,5,6,7,8,9,10,11,12]
+                  : latest.frequency === 'trimestrielle' ? [1,4,7,10]
+                  : [null];
+                const keepMonths = new Set(months.map(value => value ?? 0));
+                const { results: oldTasks } = await env.DB.prepare(`SELECT id, month FROM org_tasks WHERE label = ? AND dossier_id IN (SELECT d.id FROM org_dossiers d WHERE d.client_id IN (${marks}))`).bind(latest.label, ...ids).all();
+                for (const oldTask of oldTasks as any[]) {
+                  if (keepMonths.has(Number(oldTask.month) || 0)) continue;
+                  const hasTime = await env.DB.prepare('SELECT 1 AS found FROM org_time_entries WHERE task_id = ? LIMIT 1').bind(oldTask.id).first();
+                  if (hasTime) continue; // Never remove a task that already contains time entries.
+                  await env.DB.prepare('DELETE FROM org_expected_documents WHERE task_id = ?').bind(oldTask.id).run();
+                  await env.DB.prepare('DELETE FROM org_tasks WHERE id = ?').bind(oldTask.id).run();
+                }
+                const insertMonths = months.filter(value => !((oldTasks as any[]).some(oldTask => (Number(oldTask.month) || 0) === (value ?? 0))));
+                for (const clientId of ids) {
+                  const { results: openDossiers } = await env.DB.prepare("SELECT d.id, d.exercice FROM org_dossiers d JOIN org_clients c ON c.id = d.client_id WHERE d.status = 'en_cours' AND c.id = ? AND c.organization_id = ?").bind(clientId, user.organization_id).all();
+                  for (const dossierRow of openDossiers as any[]) for (const insertMonth of months) {
+                    const exists = await env.DB.prepare('SELECT 1 AS found FROM org_tasks WHERE dossier_id = ? AND label = ? AND COALESCE(month, 0) = COALESCE(?, 0)').bind(dossierRow.id, latest.label, insertMonth).first();
+                    if (exists) continue;
+                    const newTaskId = genId();
+                    const hidden = latest.label === 'Reporting mensuel' ? 1 : 0;
+                    await env.DB.prepare("INSERT INTO org_tasks (id, dossier_id, label, status, requires_document, order_index, assigned_comptable_id, month, export_scope, hidden, created_at, norm_seconds, part) VALUES (?, ?, ?, 'a_faire', ?, ?, ?, ?, ?, ?, datetime('now'), ?, 'comptable')").bind(newTaskId, dossierRow.id, latest.label, latest.requires_document, latest.order_index, latest.assigned_comptable_id || null, insertMonth, latest.export_scope || null, hidden, latest.norm_seconds ?? null).run();
+                    if (latest.requires_document) {
+                      const monthNames = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
+                      const docLabel = insertMonth ? `${latest.label} — ${monthNames[insertMonth - 1]} ${dossierRow.exercice}` : latest.label;
+                      await env.DB.prepare('INSERT INTO org_expected_documents (id, dossier_id, task_id, label, received) VALUES (?, ?, ?, ?, 0)').bind(genId(), dossierRow.id, newTaskId, docLabel).run();
+                    }
+                  }
+                }
+              }
+              taskBinds.push(latest.label, ...ids);
+              if (norm_seconds !== undefined || client_ids !== undefined || client_id !== undefined) {
+                await env.DB.prepare(`UPDATE org_tasks SET ${taskUpdates.join(', ')} WHERE label = ? AND dossier_id IN (SELECT d.id FROM org_dossiers d WHERE d.client_id IN (${marks}))`).bind(...taskBinds).run();
+              }
+            }
+          }
+        }
+        await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'template_updated', 'template', orgTmplMatch[1], JSON.stringify({ assigned_comptable_id: assigned_comptable_id !== undefined ? (assigned_comptable_id || null) : undefined, label, requires_document, frequency, month, client_id, client_ids, norm_seconds, part })).run();
         return json({ ok: true });
+      }
+      const orgTmplMultiMatch = path.match(/^\/api\/org\/templates\/([^/]+)\/companies$/);
+      if (orgTmplMultiMatch && method === 'PUT') {
+        const user = await verifyOrgToken(request);
+        if (!user || !isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert' }, 403);
+        const tmpl = await env.DB.prepare('SELECT id, organization_id, part FROM org_task_templates WHERE id = ? AND organization_id = ?').bind(orgTmplMultiMatch[1], user.organization_id).first() as any;
+        if (!tmpl) return json({ error: 'Modèle non trouvé' }, 404);
+        const body = await request.json() as any;
+        if (!Array.isArray(body?.client_ids) || body.client_ids.some((id: any) => typeof id !== 'string')) return json({ error: 'Liste d’entreprises invalide' }, 400);
+        const ids = [...new Set(body.client_ids as string[])];
+        if (!ids.length) return json({ error: 'Sélectionnez au moins une entreprise' }, 400);
+        if (ids.length) {
+          const { results: validClients } = await env.DB.prepare(`SELECT id FROM org_clients WHERE organization_id = ? AND id IN (${ids.map(() => '?').join(',')})`).bind(user.organization_id, ...ids).all();
+          if ((validClients as any[]).length !== ids.length) return json({ error: 'Une entreprise sélectionnée est introuvable' }, 400);
+        }
+        await env.DB.prepare('UPDATE org_task_templates SET client_ids = ?, client_id = ? WHERE id = ? AND organization_id = ?').bind(ids.length ? JSON.stringify(ids) : null, ids[0] || null, tmpl.id, user.organization_id).run();
+        if (ids.length) {
+          for (const chunk of chunkIds(ids)) {
+            if (!chunk.length) continue;
+            const marks = chunk.map(() => '?').join(',');
+            await env.DB.prepare(`UPDATE org_tasks SET part = 'comptable' WHERE label = (SELECT label FROM org_task_templates WHERE id = ?) AND dossier_id IN (SELECT d.id FROM org_dossiers d WHERE d.client_id IN (${marks}))`).bind(tmpl.id, ...chunk).run();
+          }
+        }
+        await env.DB.prepare('INSERT INTO org_audit_log (id, organization_id, user_id, user_name, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(genId(), user.organization_id, user.id, user.full_name, 'template_companies_updated', 'template', tmpl.id, JSON.stringify({ client_ids: ids })).run();
+        return json({ ok: true, client_ids: ids });
       }
       const orgTmplApplyMatch = path.match(/^\/api\/org\/templates\/([^/]+)\/apply$/);
       if (orgTmplApplyMatch && method === 'POST') {
@@ -5182,7 +6867,10 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         // Dossiers encore ouverts (scope du cabinet, ou du client cible si le modele en a un)
         let dSql = "SELECT d.id, d.exercice FROM org_dossiers d JOIN org_clients c ON d.client_id = c.id WHERE c.organization_id = ? AND d.status = 'en_cours'";
         const dBinds: any[] = [user.organization_id];
-        if (tmpl.client_id) { dSql += ' AND c.id = ?'; dBinds.push(tmpl.client_id); }
+        let targetIds: string[] = [];
+        try { targetIds = tmpl.client_ids ? JSON.parse(tmpl.client_ids) : []; } catch { targetIds = []; }
+        if (Array.isArray(targetIds) && targetIds.length) { dSql += ` AND c.id IN (${targetIds.map(() => '?').join(',')})`; dBinds.push(...targetIds); }
+        else if (tmpl.client_id) { dSql += ' AND c.id = ?'; dBinds.push(tmpl.client_id); }
         dSql += ' ORDER BY c.name LIMIT 500';
         const { results: dRows } = await env.DB.prepare(dSql).bind(...dBinds).all();
         const months: (number | null)[] = tmpl.month ? [tmpl.month] :
@@ -5194,10 +6882,13 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         for (const d of dRows as any[]) {
           for (const m of months) {
             const exists = await env.DB.prepare('SELECT 1 AS x FROM org_tasks WHERE dossier_id = ? AND label = ? AND COALESCE(month, 0) = COALESCE(?, 0)').bind(d.id, tmpl.label, m).first();
-            if (exists) continue;
+            if (exists) {
+              await env.DB.prepare("UPDATE org_tasks SET part = 'comptable', norm_seconds = ? WHERE dossier_id = ? AND label = ? AND COALESCE(month, 0) = COALESCE(?, 0)").bind(tmpl.norm_seconds ?? null, d.id, tmpl.label, m).run();
+              continue;
+            }
             const taskId = genId();
             const hidden = tmpl.label === 'Reporting mensuel' ? 1 : 0;
-            await env.DB.prepare('INSERT INTO org_tasks (id, dossier_id, label, status, requires_document, order_index, assigned_comptable_id, month, export_scope, hidden, created_at) VALUES (?, ?, ?, \'a_faire\', ?, ?, ?, ?, ?, ?, datetime(\'now\'))').bind(taskId, d.id, tmpl.label, tmpl.requires_document, tmpl.order_index, tmpl.assigned_comptable_id || null, m, tmpl.export_scope || null, hidden).run();
+            await env.DB.prepare("INSERT INTO org_tasks (id, dossier_id, label, status, requires_document, order_index, assigned_comptable_id, month, export_scope, hidden, created_at, norm_seconds, part) VALUES (?, ?, ?, 'a_faire', ?, ?, ?, ?, ?, ?, datetime('now'), ?, 'comptable')").bind(taskId, d.id, tmpl.label, tmpl.requires_document, tmpl.order_index, tmpl.assigned_comptable_id || null, m, tmpl.export_scope || null, hidden, tmpl.norm_seconds ?? null).run();
             if (tmpl.requires_document) {
               const docLabel = m ? `${tmpl.label} — ${orgMonthNames[m - 1]} ${d.exercice}` : tmpl.label;
               await env.DB.prepare('INSERT INTO org_expected_documents (id, dossier_id, task_id, label, received) VALUES (?, ?, ?, ?, 0)').bind(genId(), d.id, taskId, docLabel).run();
@@ -5386,8 +7077,23 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     // Keep-alive pur : reveille Supabase (la gratuite se met en pause apres
     // 7 jours d'inactivite). Rythme q6h en plus du cron journalier 00:05.
-    if (event.cron === '11 */6 * * *') {
+    // Garde-fou chrono + keep-alive. Le tir de 17:11 UTC tombe a 18:11 Tunis :
+    // les chronos encore ouverts sont arretes a 18:00 pile (stopped_at recalcule).
+    // 00:11 UTC sert de filet de securite pour ceux lances la veille au soir.
+    if (event.cron === '11 0,6,12,17 * * *') {
       ctx.waitUntil(keepSupabaseAwake(env));
+      ctx.waitUntil((async () => {
+        try {
+          const st = await backendState(env);
+          const active = applyBackend(env, st.mode, st.dual);
+          const n = await enforceChronoLimits(active.DB, {});
+          if (n) console.log('chrono guard: ' + n + ' chrono(s) recadre(s)');
+        } catch (e) {
+          console.error('chrono guard', e);
+        } finally {
+          releaseSupabaseConn(env);
+        }
+      })());
       return;
     }
     // Retour sur D1 : le quota gratuit se remet a zero a 00:00 UTC, on attend
@@ -5398,16 +7104,26 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
       ctx.waitUntil(resyncAndFlipBack(env));
       return;
     }
-    // Backend Supabase : le cron du 1er janvier (ouverture d'exercice) s'appuie
-    // sur les tables D1 et n'a donc pas de sens — la base geree ne les expose
-    // pas de la meme facon. Sa migration est notee dans api/supabase/README.md.
-    const backend = await backendMode(env);
-    if (backend === 'supabase') {
-      console.log('cron', event.cron, 'ignore (backend supabase)');
-      return;
-    }
+    // Cron 1er janvier : passage automatique au nouvel exercice. Le handler
+    // scheduled recoit env.DB = binding D1 brut : on applique le meme choix de
+    // moteur que fetch (applyBackend) pour ecrire sur la base active — le
+    // traducteur SQL porte les requetes PG quand le backend est supabase.
+    // L'ancien `if (backend === 'supabase') return` ignorait ce cron en mode
+    // supabase et laissait tout le travail au rattrapage paresseux
+    // (ensureCurrentExercice) : la premiere personne qui ouvrait l'app le
+    // 1er janvier payait la latence du passage. Le rattrapage reste en place
+    // (idempotent) si le cron echoue. Les deux crons precedents (keep-alive,
+    // resync) sortent deja ci-dessus.
     if (event.cron === '15 0 1 1 *') {
-      ctx.waitUntil(rolloverAllOrganizations(env));
+      ctx.waitUntil((async () => {
+        const state = await backendState(env);
+        const active = applyBackend(env, state.mode, state.dual);
+        try {
+          await rolloverAllOrganizations(active);
+        } finally {
+          releaseSupabaseConn(active);
+        }
+      })());
     }
   },
 };

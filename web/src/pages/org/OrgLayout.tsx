@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useOrgAuth } from '../../lib/orgAuth';
 import { getLang, onLangChange, t, Lang } from '../../lib/orgI18n';
+import { isMuted, toggleMuted } from '../../lib/sound';
 import { SkeletonAuth } from '../../components/Skeleton';
 import PwdField from '../../components/PwdField';
 import OrgLogin from './OrgLogin';
@@ -12,9 +13,13 @@ import OrgSettings from './OrgSettings';
 import OrgComptableDetail from './OrgComptableDetail';
 import OrgSearch from '../../components/OrgSearch';
 import OrgNotifications from '../../components/OrgNotifications';
+import GlobalTimerReminder from '../../components/GlobalTimerReminder';
+import IdleTracker from '../../components/IdleTracker';
 import OrgPlanning from './OrgPlanning';
 import OrgReport from './OrgReport';
 import OrgMesTaches from './OrgMesTaches';
+import OrgTimesheet from './OrgTimesheet';
+import { CheckSquare, CalendarDays, BarChart3 } from 'lucide-react';
 
 function OrgInner() {
   const { state } = useOrgAuth();
@@ -22,10 +27,19 @@ function OrgInner() {
   const location = useLocation();
   const navigate = useNavigate();
   const onPlanning = location.pathname.startsWith('/cabinet/planning');
+  const [navigating, setNavigating] = useState(false);
+  const [muted, setMuted] = useState(isMuted());
 
   useEffect(() => {
     return onLangChange(() => setLangState(getLang()));
   }, []);
+
+  // Animation de chargement centrée lors du changement de page
+  useEffect(() => {
+    setNavigating(true);
+    const to = setTimeout(() => setNavigating(false), 200);
+    return () => clearTimeout(to);
+  }, [location.pathname]);
 
   if (state.loading) {
     return <SkeletonAuth />;
@@ -42,7 +56,15 @@ function OrgInner() {
 
   // Nav + footer gérés par App (une seule barre, un seul footer sur tout le site)
   return (
-    <div className="flex-1">
+    <div className="flex-1 relative">
+      {navigating && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-white/70 backdrop-blur-sm" data-testid="page-loading-spinner">
+          <div className="flex flex-col items-center gap-3">
+            <span className="inline-block w-10 h-10 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" />
+            <span className="text-sm font-medium text-indigo-700">Chargement…</span>
+          </div>
+        </div>
+      )}
       <div className="max-w-7xl mx-auto px-4 py-6" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
         <div className="flex items-start gap-2">
           <div className="flex-1 min-w-0">
@@ -52,37 +74,54 @@ function OrgInner() {
             onClick={() => navigate('/cabinet/mes-taches')}
             data-testid="mes-taches-nav"
             title="Toutes mes tâches (filtres : statut, retard, assignation)"
-            className={`mb-4 shrink-0 px-3 py-2.5 rounded-xl text-sm font-semibold border transition-all ${location.pathname.startsWith('/cabinet/mes-taches')
-              ? 'bg-purple-600 border-purple-600 text-white shadow-lg shadow-purple-200'
-              : 'bg-white border-gray-200 text-gray-600 hover:border-purple-300 hover:text-purple-700'}`}
+            className={`btn-tab mb-4 shrink-0 ${location.pathname.startsWith('/cabinet/mes-taches') ? 'active' : ''}`}
           >
-            ✅ Mes tâches
+            <CheckSquare size={15} />
+            Mes tâches
+          </button>
+          <button
+            onClick={() => navigate('/cabinet/timesheet')}
+            data-testid="timesheet-nav"
+            title="Feuille de temps hebdomadaire"
+            className={`btn-tab mb-4 shrink-0 ${location.pathname.startsWith('/cabinet/timesheet') ? 'active' : ''}`}
+          >
+            <CalendarDays size={15} />
+            Feuille de temps
           </button>
           <button
             onClick={() => navigate('/cabinet/planning')}
             data-testid="planning-nav"
             title="Planning des échéances et tâches par date"
-            className={`mb-4 shrink-0 px-3 py-2.5 rounded-xl text-sm font-semibold border transition-all ${onPlanning
-              ? 'bg-purple-600 border-purple-600 text-white shadow-lg shadow-purple-200'
-              : 'bg-white border-gray-200 text-gray-600 hover:border-purple-300 hover:text-purple-700'}`}
+            className={`btn-tab mb-4 shrink-0 ${onPlanning ? 'active' : ''}`}
           >
-            📅 Planning
+            <CalendarDays size={15} />
+            Planning
           </button>
           <button
             onClick={() => navigate('/cabinet/report')}
             data-testid="report-nav"
             title="Rapport mensuel (PDF / Excel)"
-            className={`mb-4 shrink-0 px-3 py-2.5 rounded-xl text-sm font-semibold border transition-all ${location.pathname.startsWith('/cabinet/report')
-              ? 'bg-purple-600 border-purple-600 text-white shadow-lg shadow-purple-200'
-              : 'bg-white border-gray-200 text-gray-600 hover:border-purple-300 hover:text-purple-700'}`}
+            className={`btn-tab mb-4 shrink-0 ${location.pathname.startsWith('/cabinet/report') ? 'active' : ''}`}
           >
-            📊 Rapport
+            <BarChart3 size={15} />
+            Rapport
+          </button>
+          <button
+            onClick={() => setMuted(toggleMuted())}
+            title={muted ? 'Activer les sons' : 'Couper les sons'}
+            className="btn-tab mb-4 shrink-0"
+            data-testid="sound-toggle"
+          >
+            {muted ? '🔇' : '🔊'}
           </button>
           <OrgNotifications />
+          <GlobalTimerReminder />
+          <IdleTracker />
         </div>
         <Routes>
           <Route path="/" element={isExpert ? <OrgDashboardExpert /> : <OrgDashboardComptable />} />
           <Route path="/mes-taches" element={<OrgMesTaches />} />
+<Route path="/timesheet" element={<OrgTimesheet />} />
           <Route path="/planning" element={<OrgPlanning />} />
           <Route path="/report" element={<OrgReport />} />
           <Route path="/dossier/:id" element={<OrgDossierPage />} />
@@ -118,23 +157,23 @@ function ChangePasswordScreen() {
   };
 
   return (
-    <div className="flex-1 bg-gray-900 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-md">
-        <h2 className="text-xl font-bold text-gray-900 mb-2">{t('auth.change_password')}</h2>
+    <div className="flex-1 flex items-center justify-center p-4" style={{ background: 'var(--bg)' }}>
+      <div className="bg-white rounded-2xl shadow-modal animate-rise p-8 w-full max-w-md">
+        <h2 className="text-xl font-bold tracking-tight text-gray-900 mb-2">{t('auth.change_password')}</h2>
         <p className="text-sm text-gray-500 mb-6">Vous devez changer votre mot de passe par défaut.</p>
         <form onSubmit={submit}>
           <label className="block text-xs font-semibold text-gray-700 mb-1">Mot de passe actuel</label>
-          <PwdField value={current} onChange={setCurrent} name="current-password" autoComplete="current-password" className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm mb-4 focus:ring-2 focus:ring-purple-500 outline-none" />
+          <PwdField value={current} onChange={setCurrent} name="current-password" autoComplete="current-password" className="input-field mb-4 text-sm" />
 
           <label className="block text-xs font-semibold text-gray-700 mb-1">{t('auth.new_password')}</label>
-          <PwdField value={newPwd} onChange={setNewPwd} name="new-password" autoComplete="new-password" placeholder="12 caractères minimum" className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm mb-4 focus:ring-2 focus:ring-purple-500 outline-none" />
+          <PwdField value={newPwd} onChange={setNewPwd} name="new-password" autoComplete="new-password" placeholder="12 caractères minimum" className="input-field mb-4 text-sm" />
 
           <label className="block text-xs font-semibold text-gray-700 mb-1">Confirmer</label>
-          <PwdField value={confirm} onChange={setConfirm} name="confirm-password" autoComplete="new-password" className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm mb-4 focus:ring-2 focus:ring-purple-500 outline-none" />
+          <PwdField value={confirm} onChange={setConfirm} name="confirm-password" autoComplete="new-password" className="input-field mb-4 text-sm" />
 
           {error && <p className="text-sm text-red-600 mb-3">{error}</p>}
 
-          <button type="submit" disabled={loading} className="w-full bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-semibold rounded-lg py-2.5 text-sm">
+          <button type="submit" disabled={loading} className="btn btn-accent w-full py-2.5 font-semibold">
             {loading ? '...' : 'Changer'}
           </button>
         </form>

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { orgApi, OrgTemplate, OrgComptable, OrgFrequency, OrgClient } from '../../lib/orgApi';
 import { useOrgAuth } from '../../lib/orgAuth';
 import { t } from '../../lib/orgI18n';
@@ -8,7 +9,9 @@ import { SkeletonSection } from '../../components/Skeleton';
 import PwdField from '../../components/PwdField';
 import { Settings, Users, ListChecks, Plus, Trash2, Eye, EyeOff, RefreshCw, Pencil, Check, X } from 'lucide-react';
 
-type Tab = 'templates' | 'comptables' | 'trash';
+type BillingForm = { invoiced: string; note: string };
+
+type Tab = 'templates' | 'comptables' | 'trash' | 'heures';
 type Role = 'comptable' | 'manager' | 'expert';
 
 const ROLE_LABEL: Record<string, string> = { comptable: 'Comptable', manager: 'Manager', expert: 'Expert' };
@@ -28,23 +31,37 @@ export default function OrgSettings() {
   const isExpert = state.user?.role === 'expert' || state.user?.role === 'manager';
   const [tab, setTab] = useState<Tab>('templates');
   const [templates, setTemplates] = useState<OrgTemplate[]>([]);
+  const [pendingTemplateEdits, setPendingTemplateEdits] = useState<Record<string, { client_ids?: string[] }>>({});
+  const [savedTemplateNotice, setSavedTemplateNotice] = useState<string | null>(null);
+  const [savingTemplateIds, setSavingTemplateIds] = useState<string[]>([]);
   const [comptables, setComptables] = useState<OrgComptable[]>([]);
   const [loading, setLoading] = useState(true);
   const [newLabel, setNewLabel] = useState('');
+  const [newNormH, setNewNormH] = useState('');
+  const [newNormM, setNewNormM] = useState('');
   const [newRequiresDoc, setNewRequiresDoc] = useState(false);
   const [newAssignedComp, setNewAssignedComp] = useState('');
   const [newFrequency, setNewFrequency] = useState<OrgFrequency>('annuelle');
   const [newMonth, setNewMonth] = useState('');
   const [newClientId, setNewClientId] = useState('');
   const [clients, setClients] = useState<OrgClient[]>([]);
+  const [billingDossiers, setBillingDossiers] = useState<any[]>([]);
+  const [billingLoading, setBillingLoading] = useState(false);
+  const [billingSearch, setBillingSearch] = useState('');
+  const [billingYear, setBillingYear] = useState<number | 'all'>('all');
+  const [selectedBillingDossierIds, setSelectedBillingDossierIds] = useState<string[]>([]);
+  const [billingForm, setBillingForm] = useState<BillingForm>({ invoiced: '', note: '' });
+  const [billingSaving, setBillingSaving] = useState(false);
   const [newCompName, setNewCompName] = useState('');
   const [newCompEmail, setNewCompEmail] = useState('');
   const [newCompPassword, setNewCompPassword] = useState('');
+  const [newCompHourlyCost, setNewCompHourlyCost] = useState('');
   const [editCompId, setEditCompId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editEmail, setEditEmail] = useState('');
   const [editPwd, setEditPwd] = useState('');
   const [editRole, setEditRole] = useState<Role>('comptable');
+  const [editHourlyCost, setEditHourlyCost] = useState('');
   const [newCompRole, setNewCompRole] = useState<Role>('comptable');
   // Corbeille clients (soft-delete 30 jours)
   const [trash, setTrash] = useState<any[]>([]);
@@ -82,11 +99,22 @@ export default function OrgSettings() {
       .finally(() => setLoading(false));
   }, []);
 
+  useEffect(() => {
+    if (tab !== 'heures') return;
+    setBillingLoading(true);
+    orgApi.getAllDossiers(undefined, true)
+      .then(setBillingDossiers)
+      .catch(err => { console.error(err); setBillingDossiers([]); })
+      .finally(() => setBillingLoading(false));
+  }, [tab]);
+
   const addTemplate = async () => {
     if (!newLabel.trim()) return;
     try {
-      await orgApi.createTemplate(newLabel.trim(), newRequiresDoc, newAssignedComp || null, newFrequency, newMonth ? Number(newMonth) : null, newClientId || null);
+      const norm = newNormH || newNormM ? (Number(newNormH || 0) * 3600 + Number(newNormM || 0) * 60) : null;
+      await orgApi.createTemplate(newLabel.trim(), newRequiresDoc, newAssignedComp || null, newFrequency, newMonth ? Number(newMonth) : null, newClientId || null, norm);
       setNewLabel('');
+      setNewNormH(''); setNewNormM('');
       setNewRequiresDoc(false);
       setNewAssignedComp('');
       setNewMonth('');
@@ -127,6 +155,54 @@ export default function OrgSettings() {
     }
   };
 
+  const changeNorm = async (id: string, h: number, m: number) => {
+    if (!Number.isInteger(h) || !Number.isInteger(m) || h < 0 || h > 720 || m < 0 || m > 59) { alert('Norme invalide'); return; }
+    try {
+      const norm_seconds = h * 3600 + m * 60;
+      await orgApi.updateTemplate(id, { norm_seconds: norm_seconds || null });
+      setTemplates(templates.map(tmpl => tmpl.id === id ? { ...tmpl, norm_seconds: norm_seconds || null } : tmpl));
+    } catch (err: any) { alert(err.message); }
+  };
+
+  const changeClients = (id: string, clientId: string, checked: boolean) => {
+    const tmpl = templates.find(t => t.id === id);
+    let baseIds: string[] = pendingTemplateEdits[id]?.client_ids ?? (Array.isArray(tmpl?.client_ids) ? tmpl!.client_ids! : (tmpl?.client_id ? [tmpl.client_id] : []));
+    const client_ids = checked
+      ? [...new Set([...baseIds, clientId])]
+      : baseIds.filter(existingId => existingId !== clientId);
+    setPendingTemplateEdits(prev => ({ ...prev, [id]: { ...prev[id], client_ids } }));
+  };
+
+  const saveTemplatePart = async (id: string) => {
+    const edit = pendingTemplateEdits[id];
+    if (!edit) return;
+    if (!(edit.client_ids?.length)) { alert('Sélectionnez au moins une entreprise avant d’enregistrer.'); return; }
+    setSavingTemplateIds(prev => [...prev, id]);
+    try {
+      const client_ids = edit.client_ids || [];
+      await orgApi.updateTemplate(id, { part: 'comptable', client_ids });
+      setTemplates(prev => prev.map(t => t.id === id ? { ...t, part: 'comptable', client_ids, client_id: client_ids[0] || null, client_name: clients.find(c => c.id === client_ids[0])?.name || null } : t));
+      setPendingTemplateEdits(prev => { const next = { ...prev }; delete next[id]; return next; });
+      setSavedTemplateNotice('Modèle enregistré avec succès.');
+      window.setTimeout(() => setSavedTemplateNotice(null), 3500);
+    } catch (err: any) { alert(err.message || 'Enregistrement impossible'); }
+    finally { setSavingTemplateIds(prev => prev.filter(x => x !== id)); }
+  };
+
+  const applyBillingToSelected = async () => {
+    const selected = billingDossiers.filter(d => selectedBillingDossierIds.includes(d.id));
+    if (!selected.length) { alert('Sélectionnez au moins un dossier'); return; }
+    const invoiced_cents = billingForm.invoiced.trim() ? Math.round(Number(billingForm.invoiced.replace(',', '.')) * 100) : null;
+    if (invoiced_cents !== null && (!Number.isSafeInteger(invoiced_cents) || invoiced_cents < 0)) { alert('Montant facturé invalide'); return; }
+    setBillingSaving(true);
+    try {
+      await Promise.all(selected.map(d => orgApi.upsertDossierBilling(d.id, { invoiced_cents, note: billingForm.note.trim() || null })));
+      setBillingDossiers(await orgApi.getAllDossiers(undefined, true));
+      setBillingForm({ invoiced: '', note: '' });
+    } catch (err: any) { alert(err.message || 'Erreur lors de la sauvegarde'); }
+    finally { setBillingSaving(false); }
+  };
+
   const toggleRequiresDoc = async (id: string) => {
     const tmpl = templates.find(t => t.id === id);
     if (!tmpl) return;
@@ -140,7 +216,12 @@ export default function OrgSettings() {
   };
 
   const applyTemplate = async (id: string) => {
-    if (!confirm('Créer cette tâche dans tous les dossiers ouverts qui ne l\'ont pas encore ?')) return;
+    const tmpl = templates.find(t => t.id === id);
+    let targets: string[] = [];
+    try { targets = tmpl?.client_ids || (tmpl?.client_id ? [tmpl.client_id] : []); } catch { targets = []; }
+    const companyNames = clients.filter(c => targets.includes(c.id)).map(c => c.name);
+    const scope = companyNames.length ? ` pour ${companyNames.join(', ')}` : ' pour toutes les entreprises';
+    if (!confirm(`Appliquer « ${tmpl?.label || 'cette tâche'} »${scope} aux dossiers ouverts correspondants ? Les tâches existantes seront mises à jour et les manquantes seront créées.`)) return;
     try {
       const r = await orgApi.applyTemplate(id);
       alert(`${r.created} tâche(s) créée(s) dans ${r.dossiers} dossier(s)`);
@@ -161,17 +242,20 @@ export default function OrgSettings() {
 
   const addComptable = async () => {
     if (!newCompName.trim() || !newCompEmail.trim() || !newCompPassword.trim()) return;
+    if (newCompHourlyCost.trim() && (!Number.isFinite(Number(newCompHourlyCost.replace(',', '.'))) || Number(newCompHourlyCost.replace(',', '.')) < 0)) { alert('Coût horaire invalide'); return; }
     try {
       await orgApi.createComptable({
         full_name: newCompName.trim(),
         email: newCompEmail.trim(),
         password: newCompPassword.trim(),
         role: newCompRole,
+        hourly_cost_cents: newCompHourlyCost.trim() ? Math.round(Number(newCompHourlyCost.replace(',', '.')) * 100) : null,
       });
       setNewCompName('');
       setNewCompEmail('');
       setNewCompPassword('');
       setNewCompRole('comptable');
+      setNewCompHourlyCost('');
       setComptables(await orgApi.getComptables());
     } catch (err: any) {
       alert(err.message);
@@ -184,17 +268,20 @@ export default function OrgSettings() {
     setEditEmail(c.email);
     setEditPwd('');
     setEditRole(c.role || 'comptable');
+    setEditHourlyCost(c.hourly_cost_cents == null ? '' : (c.hourly_cost_cents / 100).toFixed(2));
   };
 
   const saveEditComp = async (id: string) => {
     if (!editName.trim()) { alert('Nom requis'); return; }
     if (!isValidEmail(editEmail)) { alert('Email invalide'); return; }
     if (editPwd && !isValidPassword(editPwd)) { alert('Mot de passe : 12 caractères minimum'); return; }
+    if (editHourlyCost.trim() && (!Number.isFinite(Number(editHourlyCost.replace(',', '.'))) || Number(editHourlyCost.replace(',', '.')) < 0)) { alert('Coût horaire invalide'); return; }
     try {
-      const patch: { full_name?: string; email?: string; password?: string; role?: Role } = {
+      const patch: { full_name?: string; email?: string; password?: string; role?: Role; hourly_cost_cents?: number | null } = {
         full_name: editName.trim(),
         email: editEmail.trim(),
         role: editRole,
+        hourly_cost_cents: editHourlyCost.trim() ? Math.round(Number(editHourlyCost.replace(',', '.')) * 100) : null,
       };
       if (editPwd) patch.password = editPwd;
       await orgApi.updateComptable(id, patch);
@@ -230,6 +317,7 @@ export default function OrgSettings() {
         {([
           { key: 'templates' as Tab, label: t('templates.title'), icon: <ListChecks size={14} /> },
           { key: 'comptables' as Tab, label: 'Comptables', icon: <Users size={14} /> },
+          { key: 'heures' as Tab, label: 'Heures & coûts', icon: <Settings size={14} /> },
           { key: 'trash' as Tab, label: 'Corbeille', icon: <Trash2 size={14} /> },
         ]).map(t2 => (
           <button
@@ -247,16 +335,16 @@ export default function OrgSettings() {
       {/* Tab: Templates */}
       {tab === 'templates' && (
         <div className="space-y-3">
-          <div className="bg-white border border-gray-200 rounded-xl p-4">
+          <div className="card p-4">
             <h3 className="font-semibold text-sm text-gray-700 mb-3">{t('templates.add')}</h3>
-            <div className="flex items-end gap-3">
-              <div className="flex-1">
+            <div className="grid grid-cols-2 lg:grid-cols-6 items-end gap-3">
+              <div className="lg:col-span-2">
                 <input
                   type="text"
                   value={newLabel}
                   onChange={e => setNewLabel(e.target.value)}
                   placeholder="Libellé de la tâche"
-                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+                  className="input-field text-sm"
                   onKeyDown={e => e.key === 'Enter' && addTemplate()}
                 />
               </div>
@@ -269,11 +357,18 @@ export default function OrgSettings() {
                 />
                 {t('templates.requires_doc')}
               </label>
+              <div className="flex items-center gap-1">
+                <label className="text-[11px] text-gray-500 whitespace-nowrap">Norme</label>
+                <input type="number" min="0" step="1" value={newNormH} onChange={e => setNewNormH(e.target.value)} className="input-sm w-16 text-sm" aria-label="Heures norme tâche" placeholder="h" />
+                <span className="text-xs text-gray-400">h</span>
+                <input type="number" min="0" max="59" step="1" value={newNormM} onChange={e => setNewNormM(e.target.value)} className="input-sm w-16 text-sm" aria-label="Minutes norme tâche" placeholder="min" />
+                <span className="text-xs text-gray-400">min</span>
+              </div>
               <select
                 data-testid="template-freq-new"
                 value={newFrequency}
                 onChange={e => setNewFrequency(e.target.value as OrgFrequency)}
-                className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+                className="input-sm text-sm"
                 title={t('templates.frequency')}
               >
                 <option value="annuelle">{t('templates.freq_annual')}</option>
@@ -284,7 +379,7 @@ export default function OrgSettings() {
                 data-testid="template-month-new"
                 value={newMonth}
                 onChange={e => setNewMonth(e.target.value)}
-                className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+                className="input-sm text-sm"
                 title="Mois précis de la tâche (optionnel)"
               >
                 <option value="">Mois : — (selon fréquence)</option>
@@ -296,7 +391,7 @@ export default function OrgSettings() {
                 data-testid="template-client-new"
                 value={newClientId}
                 onChange={e => setNewClientId(e.target.value)}
-                className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 outline-none max-w-[180px]"
+                className="input-field text-sm max-w-[180px]"
                 title="Client cible (optionnel)"
               >
                 <option value="">Client : tous les dossiers</option>
@@ -307,7 +402,7 @@ export default function OrgSettings() {
               <select
                 value={newAssignedComp}
                 onChange={e => setNewAssignedComp(e.target.value)}
-                className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+                className="input-sm text-sm"
               >
                 <option value="">Comptable : —</option>
                 {comps.filter(c => c.is_active).map(c => (
@@ -316,7 +411,7 @@ export default function OrgSettings() {
               </select>              <button
                 onClick={addTemplate}
                 disabled={!newLabel.trim()}
-                className="px-4 py-2 rounded-lg text-sm font-medium bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-50 flex items-center gap-1.5"
+                className="px-4 py-2 rounded-lg text-sm font-medium btn btn-accent hover:bg-purple-700 disabled:opacity-50 flex items-center gap-1.5"
               >
                 <Plus size={14} /> Ajouter
               </button>
@@ -324,7 +419,7 @@ export default function OrgSettings() {
           </div>
 
           {templates.map(tmpl => (
-            <div key={tmpl.id} data-testid="template-row" className="bg-white border border-gray-200 rounded-xl p-3 flex items-center gap-3">
+            <div key={tmpl.id} data-testid="template-row" className="card p-3 flex items-center gap-3">
               <span className="text-gray-300 text-sm">#{tmpl.order_index}</span>
               <span className="flex-1 text-sm font-medium text-gray-700">
                 {tmpl.label}
@@ -338,6 +433,13 @@ export default function OrgSettings() {
                   </span>
                 ) : null}
               </span>
+              <div className="flex items-center gap-1" title="Norme indicative pour réaliser cette tâche">
+                <span className="text-[10px] text-gray-400">Norme</span>
+                <input aria-label={`Heures norme ${tmpl.label}`} type="number" min="0" max="720" defaultValue={tmpl.norm_seconds == null ? '' : Math.floor(tmpl.norm_seconds / 3600)} onBlur={e => changeNorm(tmpl.id, Number(e.target.value || 0), Number((e.currentTarget.parentElement?.querySelector('[data-norm-min]') as HTMLInputElement)?.value || 0))} data-testid="template-norm-hours" className="input-sm w-14 px-1 py-1 text-[11px]" placeholder="h" />
+                <span className="text-[10px] text-gray-400">h</span>
+                <input aria-label={`Minutes norme ${tmpl.label}`} data-norm-min="1" type="number" min="0" max="59" defaultValue={tmpl.norm_seconds == null ? '' : Math.floor((tmpl.norm_seconds % 3600) / 60)} onBlur={e => changeNorm(tmpl.id, Number((e.currentTarget.parentElement?.querySelector('[data-testid="template-norm-hours"]') as HTMLInputElement)?.value || 0), Number(e.target.value || 0))} className="input-sm w-14 px-1 py-1 text-[11px]" placeholder="min" />
+                  <span className="text-[10px] text-gray-400">min</span>
+                  </div>
               <span
                 data-testid="template-target"
                 className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border whitespace-nowrap ${
@@ -352,7 +454,7 @@ export default function OrgSettings() {
                 value={tmpl.month || ''}
                 onChange={e => changeMonth(tmpl.id, e.target.value ? Number(e.target.value) : null)}
                 onClick={e => e.stopPropagation()}
-                className="border border-gray-200 rounded-lg px-2 py-1 text-[11px] focus:ring-2 focus:ring-purple-500 outline-none"
+                className="input-sm px-2 py-1 text-[11px]"
                 title="Mois précis de la tâche (— = selon fréquence)"
               >
                 <option value="">Mois : auto</option>
@@ -364,13 +466,7 @@ export default function OrgSettings() {
                 value={tmpl.frequency || 'annuelle'}
                 onChange={e => changeFrequency(tmpl.id, e.target.value as OrgFrequency)}
                 onClick={e => e.stopPropagation()}
-                className={`border rounded-lg px-2 py-1 text-[11px] font-medium focus:ring-2 focus:ring-purple-500 outline-none cursor-pointer ${
-                  tmpl.frequency === 'mensuelle'
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                    : tmpl.frequency === 'trimestrielle'
-                    ? 'border-amber-200 bg-amber-50 text-amber-700'
-                    : 'border-gray-200 bg-gray-50 text-gray-600'
-                }`}
+                className={`input-sm px-2 py-1 text-[11px] font-medium cursor-pointer ${ tmpl.frequency === 'mensuelle' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : tmpl.frequency === 'trimestrielle' ? 'border-amber-200 bg-amber-50 text-amber-700' : 'border-gray-200 text-gray-600' }`}
                 title={t('templates.frequency')}
               >
                 <option value="mensuelle">{t('templates.freq_monthly')}</option>
@@ -393,7 +489,7 @@ export default function OrgSettings() {
                 value={tmpl.assigned_comptable_id || ''}
                 onChange={e => assignTemplate(tmpl.id, e.target.value || null)}
                 onClick={e => e.stopPropagation()}
-                className="border border-gray-200 rounded-lg px-2 py-1 text-xs focus:ring-2 focus:ring-purple-500 outline-none max-w-[160px]"
+                className="input-sm px-2 py-1 text-xs max-w-[160px]"
                 title="Comptable assigné par défaut"
               >
                 <option value="">Comptable : —</option>
@@ -423,88 +519,107 @@ export default function OrgSettings() {
       {/* Tab: Comptables */}
       {tab === 'comptables' && (
         <div className="space-y-3">
-          <div className="bg-white border border-gray-200 rounded-xl p-4">
+          <div className="card p-4">
             <h3 className="font-semibold text-sm text-gray-700 mb-3">Ajouter un comptable</h3>
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-3 mb-3">
               <input
                 type="text"
                 value={newCompName}
                 onChange={e => setNewCompName(e.target.value)}
                 placeholder="Nom complet"
-                className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+                className="input-field text-sm"
               />
               <input
                 type="email"
                 value={newCompEmail}
                 onChange={e => setNewCompEmail(e.target.value)}
                 placeholder="Email"
-                className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+                className="input-field text-sm"
               />
               <PwdField
                 value={newCompPassword}
                 onChange={setNewCompPassword}
                 placeholder="Mot de passe (12+ car.)"
-                className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+                className="input-field text-sm"
               />
               <select
                 value={newCompRole}
                 onChange={e => setNewCompRole(e.target.value as Role)}
-                className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+                className="input-field text-sm"
                 title="Rôle du compte"
               >
                 <option value="comptable">Rôle : Comptable</option>
                 <option value="manager">Rôle : Manager</option>
                 <option value="expert">Rôle : Expert</option>
               </select>
+              <input
+                type="number" min="0" step="0.01" value={newCompHourlyCost}
+                onChange={e => setNewCompHourlyCost(e.target.value)}
+                placeholder="Coût horaire (DT/h)" className="input-field text-sm"
+                title="Coût horaire confidentiel : superviseurs seulement"
+                aria-label="Coût horaire en dinars par heure"
+              />
             </div>
             <button
               onClick={addComptable}
               disabled={!newCompName.trim() || !newCompEmail.trim() || newCompPassword.length < 12}
-              className="px-4 py-2 rounded-lg text-sm font-medium bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-50 flex items-center gap-1.5"
+              className="px-4 py-2 rounded-lg text-sm font-medium btn btn-accent hover:bg-purple-700 disabled:opacity-50 flex items-center gap-1.5"
             >
               <Plus size={14} /> Créer le compte
             </button>
           </div>
 
           {comptables.map(c => (
-            <div key={c.id} className={`bg-white border rounded-xl p-4 flex items-center gap-4 ${c.is_active ? 'border-gray-200' : 'border-gray-100 opacity-60'}`}>
+            <div key={c.id} className={`card p-4 flex items-center gap-4 ${c.is_active ? 'border-gray-200' : 'border-gray-100 opacity-60'}`}>
               {editCompId === c.id ? (
-                <div className="flex-1 grid grid-cols-1 md:grid-cols-4 gap-2">
+                <div className="flex-1 grid grid-cols-1 md:grid-cols-5 gap-2">
                   <input
                     autoFocus
                     value={editName}
                     onChange={e => setEditName(e.target.value)}
                     placeholder="Nom complet"
-                    className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+                    className="input-field py-1.5 text-sm"
                   />
                   <input
                     type="email"
                     value={editEmail}
                     onChange={e => setEditEmail(e.target.value)}
                     placeholder="Email"
-                    className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+                    className="input-field py-1.5 text-sm"
                   />
                   <PwdField
                     value={editPwd}
                     onChange={setEditPwd}
                     placeholder="Nouveau mdp (vide = inchangǸ)"
-                    className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+                    className="input-field py-1.5 text-sm"
                   />
                   <select
                     value={editRole}
                     onChange={e => setEditRole(e.target.value as Role)}
-                    className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+                    className="input-field py-1.5 text-sm"
                     title="Rôle du compte"
                   >
                     <option value="comptable">Comptable</option>
                     <option value="manager">Manager</option>
                     <option value="expert">Expert</option>
                   </select>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={editHourlyCost}
+                    onChange={e => setEditHourlyCost(e.target.value)}
+                    placeholder="Coût horaire (DT)"
+                    className="input-field py-1.5 text-sm"
+                    title="Coût horaire confidentiel, visible aux superviseurs"
+                    aria-label="Coût horaire en dinars"
+                  />
                 </div>
               ) : (
                 <div className="flex-1">
                   <p className="font-semibold text-sm text-gray-800">{c.full_name}<RoleBadge role={c.role} /></p>
                   <p className="text-xs text-gray-500">{c.email}</p>
+                  <p className="text-[11px] text-gray-400">Coût horaire : {c.hourly_cost_cents == null ? 'non renseigné' : `${(c.hourly_cost_cents / 100).toFixed(2)} DT/h`}</p>
                   <div className="flex items-center gap-3 mt-1 text-xs text-gray-500">
                     <span>{c.client_count} clients</span>
                     <span>•</span>
@@ -562,6 +677,123 @@ export default function OrgSettings() {
         </div>
       )}
 
+      {/* Tab: Heures & coûts — normes par tâche + coût horaire par comptable, au même endroit */}
+      {tab === 'heures' && (
+        <div className="space-y-4">
+          <div className="card p-4">
+            <h3 className="font-semibold text-sm text-gray-700 mb-3">Norme de temps par tâche</h3>
+            <p className="text-xs text-gray-500 mb-3">Toutes les tâches et tous les pointages sont de type Comptable. Sélectionnez les dossiers clients où appliquer chaque modèle.</p>
+            {savedTemplateNotice && <p role="status" className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 mb-3">✓ {savedTemplateNotice}</p>}
+            <div className="space-y-2">
+              {templates.map(tmpl => (
+                <div key={tmpl.id} data-testid="template-row" className="card p-3 flex flex-wrap items-center gap-3">
+                  <span className="flex-1 text-sm font-medium text-gray-700">{tmpl.label}</span>
+                  <div className="flex items-center gap-1" title="Norme indicative">
+                    <span className="text-[10px] text-gray-400">Norme</span>
+                    <input aria-label={`Heures norme ${tmpl.label}`} type="number" min="0" max="720" defaultValue={tmpl.norm_seconds == null ? '' : Math.floor(tmpl.norm_seconds / 3600)} onBlur={e => changeNorm(tmpl.id, Number(e.target.value || 0), Number((e.currentTarget.parentElement?.querySelector('[data-norm-min]') as HTMLInputElement)?.value || 0))} data-testid="template-norm-hours" className="input-sm w-14 px-1 py-1 text-[11px]" placeholder="h" />
+                    <span className="text-[10px] text-gray-400">h</span>
+                    <input aria-label={`Minutes norme ${tmpl.label}`} data-norm-min="1" type="number" min="0" max="59" defaultValue={tmpl.norm_seconds == null ? '' : Math.floor((tmpl.norm_seconds % 3600) / 60)} onBlur={e => changeNorm(tmpl.id, Number((e.currentTarget.parentElement?.querySelector('[data-testid="template-norm-hours"]') as HTMLInputElement)?.value || 0), Number(e.target.value || 0))} className="input-sm w-14 px-1 py-1 text-[11px]" placeholder="min" />
+                    <span className="text-[10px] text-gray-400">min</span>
+                  </div>
+                  <div className="min-w-[230px] rounded-lg border border-gray-200 bg-white p-2" data-testid={`template-companies-${tmpl.id}`}>
+                    <p className="mb-1 text-[10px] text-gray-500">Dossiers clients concernés (sélection multiple)</p>
+                    <div className="max-h-28 space-y-1 overflow-y-auto">
+                      {clients.map(c => {
+                        const selectedIds = pendingTemplateEdits[tmpl.id]?.client_ids ?? tmpl.client_ids ?? (tmpl.client_id ? [tmpl.client_id] : []);
+                        return (
+                          <label key={c.id} className="flex cursor-pointer items-center gap-2 text-[11px] text-gray-700">
+                            <input
+                              type="checkbox"
+                              checked={selectedIds.includes(c.id)}
+                              onChange={e => changeClients(tmpl.id, c.id, e.target.checked)}
+                              aria-label={`Entreprise ${c.name} pour ${tmpl.label}`}
+                            />
+                            <span>{c.name}</span>
+                          </label>
+                        );
+                      })}
+                      {clients.length === 0 && <p className="text-[11px] text-gray-400">Aucune entreprise disponible.</p>}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid={`save-template-part-${tmpl.id}`}
+                    onClick={() => saveTemplatePart(tmpl.id)}
+                    disabled={!pendingTemplateEdits[tmpl.id] || savingTemplateIds.includes(tmpl.id)}
+                    className="btn btn-accent px-3 py-1.5 text-xs disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {savingTemplateIds.includes(tmpl.id) ? 'Enregistrement…' : 'Enregistrer'}
+                  </button>
+                </div>
+              ))}
+              {templates.length === 0 && <p className="text-xs text-gray-400 text-center py-4">Aucun modèle de tâche.</p>}
+            </div>
+          </div>
+
+          <div className="card p-4">
+            <h3 className="font-semibold text-sm text-gray-700 mb-3">Coût horaire par comptable</h3>
+            <p className="text-xs text-gray-500 mb-3">Salaire horaire chargé de chaque intervenant (confidentiel, superviseurs uniquement). Utilisé pour le coût du temps pointé.</p>
+            <div className="space-y-2">
+              {comptables.map(c => (
+                <div key={c.id} className="card p-3 flex flex-wrap items-center gap-3">
+                  <div className="flex-1 min-w-[180px]">
+                    <p className="font-semibold text-sm text-gray-800">{c.full_name}<RoleBadge role={c.role} /></p>
+                    <p className="text-xs text-gray-500">{c.email}</p>
+                  </div>
+                  {editCompId === c.id ? (
+                    <div className="flex items-center gap-2">
+                      <input type="number" min="0" step="0.01" value={editHourlyCost} onChange={e => setEditHourlyCost(e.target.value)} placeholder="DT/h" className="input-field py-1.5 text-sm w-28" aria-label="Coût horaire" />
+                      <button onClick={() => saveEditComp(c.id)} className="btn btn-accent px-3 py-1.5 text-xs">Enregistrer</button>
+                      <button onClick={() => setEditCompId(null)} className="btn btn-outline px-3 py-1.5 text-xs">Annuler</button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-mono text-emerald-700">{c.hourly_cost_cents == null ? 'non renseigné' : `${(c.hourly_cost_cents / 100).toFixed(2)} DT/h`}</span>
+                      <button onClick={() => startEditComp(c)} className="btn btn-outline px-2 py-1 text-xs">Modifier</button>
+                    </div>
+                  )}
+                </div>
+              ))}
+              {comptables.length === 0 && <p className="text-xs text-gray-400 text-center py-4">Aucun comptable.</p>}
+            </div>
+          </div>
+
+          <div className="card p-4 space-y-3" data-testid="direct-client-billing">
+            <h3 className="font-semibold text-sm text-gray-700">Honoraires / facturation client</h3>
+            <p className="text-xs text-gray-500">Choisissez un ou plusieurs clients dans la liste, saisissez le montant facturé puis enregistrez.</p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input type="search" value={billingSearch} onChange={e => setBillingSearch(e.target.value)} className="input-field text-sm" placeholder="Filtrer les entreprises" aria-label="Filtrer les entreprises" />
+              <select value={billingYear} onChange={e => setBillingYear(e.target.value === 'all' ? 'all' : Number(e.target.value))} className="input-field text-sm" aria-label="Exercice">
+                <option value="all">Tous les exercices</option>
+                {[...new Set(billingDossiers.map(d => Number(d.exercice)))].sort((a,b) => b-a).map(y => <option key={y} value={y}>{y}</option>)}
+              </select>
+              <div className="flex gap-2 items-center text-xs">
+                <button type="button" className="text-blue-700 hover:underline" onClick={() => setSelectedBillingDossierIds(billingDossiers.filter(d => (billingYear === 'all' || Number(d.exercice) === billingYear) && (!billingSearch || `${d.client_name || ''} ${d.comptable_name || ''}`.toLowerCase().includes(billingSearch.toLowerCase()))).map(d => d.id))}>Tout sélectionner</button>
+                <button type="button" className="text-gray-500 hover:underline" onClick={() => setSelectedBillingDossierIds([])}>Désélectionner</button>
+                <span>{selectedBillingDossierIds.length} sélectionné(s)</span>
+              </div>
+            </div>
+            <div className="max-h-52 overflow-y-auto border rounded-lg divide-y" data-testid="billing-client-list">
+              {billingLoading ? <p className="p-3 text-xs text-gray-400">Chargement…</p> : [...new Map(billingDossiers.filter(d => (billingYear === 'all' || Number(d.exercice) === billingYear) && (!billingSearch || `${d.client_name || ''} ${d.comptable_name || ''}`.toLowerCase().includes(billingSearch.toLowerCase()))).map(d => [d.client_id || d.client_name, d])).values()].map(d => (
+                <label key={d.client_id || d.client_name} className="flex items-center gap-2 px-3 py-2 text-xs cursor-pointer hover:bg-gray-50">
+                  <input type="checkbox" aria-label={`Sélectionner ${d.client_name}`} checked={billingDossiers.filter(x => x.client_id === d.client_id).every(x => selectedBillingDossierIds.includes(x.id)) && billingDossiers.some(x => x.client_id === d.client_id)} onChange={e => {
+                    const dossierIds = billingDossiers.filter(x => x.client_id === d.client_id).map(x => x.id);
+                    setSelectedBillingDossierIds(prev => e.target.checked ? [...new Set([...prev, ...dossierIds])] : prev.filter(id => !dossierIds.includes(id)));
+                  }} />
+                  <span className="flex-1">{d.client_name}</span>
+                  <span className="text-gray-400">{billingDossiers.filter(x => x.client_id === d.client_id).map(x => x.exercice).sort((a,b) => b-a).join(', ')}</span>
+                </label>
+              ))}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input type="number" min="0" step="0.01" value={billingForm.invoiced} onChange={e => setBillingForm({...billingForm, invoiced:e.target.value})} className="input-field text-sm" placeholder="Facturé DT" aria-label="Facturé DT" />
+              <input type="text" maxLength={300} value={billingForm.note} onChange={e => setBillingForm({...billingForm, note:e.target.value})} className="input-field text-sm" placeholder="Note" aria-label="Note facturation" />
+            </div>
+            <button type="button" onClick={applyBillingToSelected} disabled={billingSaving || !selectedBillingDossierIds.length} className="btn btn-accent px-4 py-2 text-sm disabled:opacity-50">{billingSaving ? 'Enregistrement…' : 'Enregistrer pour les entreprises sélectionnées'}</button>
+          </div>
+        </div>
+      )}
+
       {/* Tab: Corbeille — clients supprimés, restaurables 30 jours */}
       {tab === 'trash' && (
         <div className="space-y-3">
@@ -571,12 +803,12 @@ export default function OrgSettings() {
           {trashLoading ? (
             <SkeletonSection />
           ) : trash.length === 0 ? (
-            <div className="bg-white border border-gray-200 rounded-xl p-8 text-center text-sm text-gray-400">
+            <div className="card p-8 text-center text-sm text-gray-400">
               🗑 Corbeille vide
             </div>
           ) : (
             trash.map(c => (
-              <div key={c.id} className="bg-white border border-gray-200 rounded-xl px-4 py-3 flex items-center gap-3" data-testid="trash-row">
+              <div key={c.id} className="card px-4 py-3 flex items-center gap-3" data-testid="trash-row">
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-semibold text-gray-800">{c.name}</p>
                   <p className="text-xs text-gray-400">

@@ -29,4 +29,15 @@
 -- lectures n'a pas ete remis a zero a 00:00 UTC.
 -- ============================================================
 
+-- org_tasks.created_at existe en prod (ajoutee par commande directe) mais
+-- JAMAIS par la chaîne de migrations : 0036 casse sur toute base fraiche
+-- ("no such column: created_at"), au point que les INSERT de l'API
+-- (toujours avec created_at) echoueraient aussi. Ajoutee ici, la ou la
+-- colonne devient necessaire. ALTER ADD COLUMN interdit un defaut
+-- non constant (datetime('now')) : on ajoute NULL puis on complete.
+-- SQLite ne supporte pas IF NOT EXISTS pour ALTER ADD COLUMN : la
+-- migration ne doit s'executer qu'une fois (chaîne fraîche).
+ALTER TABLE org_tasks ADD COLUMN created_at TEXT;
+UPDATE org_tasks SET created_at = COALESCE(updated_at, datetime('now')) WHERE created_at IS NULL;
+
 CREATE INDEX IF NOT EXISTS idx_org_tasks_created ON org_tasks(created_at, id);

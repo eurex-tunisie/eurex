@@ -184,7 +184,7 @@ function NumInput({ value, onChange, className = '' }: InputProps) {
   return (
     <input type="number" step="any" value={value || ''}
       onChange={e => onChange(parseFloat(e.target.value) || 0)}
-      className={`w-full text-right font-mono text-xs bg-transparent border-b border-transparent hover:border-gray-300 focus:border-blue-500 focus:outline-none ${className}`} />
+      className={`input-field w-full text-right font-mono text-xs bg-transparent border-b border-transparent hover:border-gray-300 ${className}`} />
   );
 }
 
@@ -1164,7 +1164,7 @@ export default function EtatsFinanciers() {
 
   // ===== RENDER =====
   const renderInputs = () => (
-    <div className="bg-white rounded-lg border p-4 flex gap-4 items-end flex-wrap">
+    <div className="card p-4 flex gap-4 items-end flex-wrap">
       <div>
         <label className="text-xs text-gray-500 block mb-1">Societe</label>
         <input type="text" value={nomSociete} onChange={e => setNomSociete(e.target.value)}
@@ -1184,7 +1184,7 @@ export default function EtatsFinanciers() {
         </button>
         <input ref={fileRefN1} type="file" accept=".xls,.xlsx,.csv,.txt" className="hidden" onChange={handleFileImportN1} />
         <button onClick={() => fileRefN1.current?.click()}
-          className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-1.5 rounded text-sm flex items-center gap-2 font-medium">
+          className="btn btn-blue hover:bg-blue-700 px-4 py-1.5 rounded text-sm flex items-center gap-2 font-medium">
           <FileSpreadsheet size={16} /> Importer Balance N-1
         </button>
         {balanceCount > 0 && (
@@ -1219,7 +1219,7 @@ export default function EtatsFinanciers() {
   );
 
   const renderTable = (headers: string[], rows: { label: string; indent?: number; bold?: boolean; vals: (number | string)[]; isSection?: boolean }[], totals?: { label: string; vals: number[] }) => (
-    <div className="bg-white rounded-lg border overflow-x-auto">
+    <div className="card overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
           <tr className="bg-blue-700 text-white">
@@ -1228,7 +1228,7 @@ export default function EtatsFinanciers() {
         </thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={i} className={`${r.isSection ? 'bg-blue-50 font-bold' : r.bold ? 'bg-gray-50 font-bold' : 'hover:bg-gray-50'} border-t border-gray-100`}>
+            <tr key={i} className={`${r.isSection ? 'bg-blue-50 font-bold' : r.bold ? 'bg-gray-50 font-bold' : 'row-hover'} border-t border-gray-100`}>
               <td className={`px-3 py-1.5 ${r.indent ? `pl-${r.indent * 4}` : ''}`}>{r.label}</td>
               {r.vals.map((v, j) => (
                 <td key={j} className="px-3 py-1.5 text-right font-mono text-xs">
@@ -1270,7 +1270,7 @@ export default function EtatsFinanciers() {
       <div className="space-y-4">
         {renderToolbar("Etat des soldes de gestion", buildResultatRows, 'ESG')}
         {/* Two-column layout matching screenshot */}
-        <div className="grid grid-cols-2 gap-0 bg-white rounded-lg border overflow-hidden">
+        <div className="grid grid-cols-2 gap-0 card overflow-hidden">
           {/* PRODUITS */}
           <div className="border-r">
             <table className="w-full text-sm">
@@ -1289,7 +1289,7 @@ export default function EtatsFinanciers() {
                   { code: '', label: "Autres produits d'exploitation", n: resultat.autresProduitsExploit, n1: 0 },
                   { code: '', label: 'Transfert de charges', n: resultat.transfertCharges, n1: 0 },
                 ].map((p, i) => (
-                  <tr key={i} className="border-t border-gray-100 hover:bg-gray-50">
+                  <tr key={i} className="row-hover">
                     <td className="px-3 py-1.5 font-mono text-xs text-blue-600">{p.code}</td>
                     <td className="px-3 py-1.5">{p.label}</td>
                     <td className="px-3 py-1.5 text-right"><NumInput value={p.n} onChange={v => {}} /></td>
@@ -1324,7 +1324,7 @@ export default function EtatsFinanciers() {
                   { code: '', label: 'Dotations aux amortissements', n: resultat.dotationsAmort },
                   { code: '', label: "Autres charges d'exploitation", n: resultat.autresChargesExploit },
                 ].map((c, i) => (
-                  <tr key={i} className="border-t border-gray-100 hover:bg-gray-50">
+                  <tr key={i} className="row-hover">
                     <td className="px-3 py-1.5 font-mono text-xs text-blue-600">{c.code}</td>
                     <td className="px-3 py-1.5">{c.label}</td>
                     <td className="px-3 py-1.5 text-right"><NumInput value={c.n} onChange={v => {}} /></td>
@@ -1425,10 +1425,10 @@ export default function EtatsFinanciers() {
     return (
       <div className="space-y-4">
         {renderToolbar("Tableau des Immobilisations", buildTabAmtRows, 'TAB_AMT')}
-        <div className="bg-white border rounded-lg p-3 flex flex-wrap items-center gap-3">
+        <div className="card p-3 flex flex-wrap items-center gap-3">
           <input ref={fileRefImmob} type="file" accept=".xls,.xlsx,.csv,.txt" className="hidden" onChange={handleFileImportImmob} />
           <button onClick={() => fileRefImmob.current?.click()}
-            className="bg-purple-600 hover:bg-purple-700 text-white px-4 py-1.5 rounded text-sm flex items-center gap-2 font-medium">
+            className="btn btn-accent hover:bg-purple-700 px-4 py-1.5 rounded text-sm flex items-center gap-2 font-medium">
             <Upload size={14} /> Importer Excel
           </button>
           <button onClick={() => {
@@ -1453,7 +1453,7 @@ export default function EtatsFinanciers() {
               setImmobCount(newImmob.length);
             }
           }} disabled={balanceN.length === 0}
-            className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-400 text-white px-4 py-1.5 rounded text-sm flex items-center gap-2 font-medium">
+            className="btn btn-emerald hover:bg-emerald-700 disabled:bg-gray-400 px-4 py-1.5 rounded text-sm flex items-center gap-2 font-medium">
             <RefreshCw size={14} />
             Depuis la balance
           </button>
@@ -1479,7 +1479,7 @@ export default function EtatsFinanciers() {
               setAmtLoading(false);
             }
           }} disabled={amtLoading || balanceN.length === 0}
-            className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 text-white px-4 py-1.5 rounded text-sm flex items-center gap-2 font-medium">
+            className="btn btn-blue hover:bg-blue-700 disabled:bg-gray-400 px-4 py-1.5 rounded text-sm flex items-center gap-2 font-medium">
             {amtLoading ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
             {amtLoading ? 'IA en cours...' : 'Améliorer avec IA'}
           </button>
@@ -1651,7 +1651,7 @@ export default function EtatsFinanciers() {
     return (
       <div className="space-y-4">
         {renderToolbar("Resultat Fiscal", buildFiscRows, 'RESULTAT_FISCAL')}
-        <div className="bg-white border rounded-lg p-4 space-y-3">
+        <div className="card p-4 space-y-3">
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">Resultat comptable</label>
@@ -1748,7 +1748,7 @@ export default function EtatsFinanciers() {
             <button
               onClick={handleVerifyAI}
               disabled={aiLoading}
-              className="bg-purple-600 hover:bg-purple-700 disabled:bg-gray-400 text-white px-5 py-2 rounded-lg text-sm font-medium flex items-center gap-2"
+              className="btn btn-accent hover:bg-purple-700 disabled:bg-gray-400 px-5 py-2 rounded-lg text-sm font-medium flex items-center gap-2"
             >
               {aiLoading ? (
                 <><span className="animate-spin">⏳</span> Analyse en cours...</>
@@ -1761,7 +1761,7 @@ export default function EtatsFinanciers() {
       )}
       {/* AI Results Panel */}
       {showAiPanel && (
-        <div className="bg-white border rounded-lg p-5 space-y-4">
+        <div className="card p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="font-bold text-gray-800 flex items-center gap-2">
               <BrainCircuit size={18} className="text-purple-600" />
@@ -1819,7 +1819,7 @@ export default function EtatsFinanciers() {
       {!selected ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {EF_TYPES.map(t => (
-            <button key={t.key} onClick={() => setSelected(t.key)} className="bg-white border rounded-lg p-5 text-left hover:shadow-md transition-all group">
+            <button key={t.key} onClick={() => setSelected(t.key)} className="card p-5 text-left hover:shadow-md transition-all group">
               <div className="text-3xl mb-2">{t.icon}</div>
               <div className="font-semibold text-gray-800 group-hover:text-blue-600">{t.label}</div>
               <div className="text-xs text-gray-500 mt-1">{t.desc}</div>

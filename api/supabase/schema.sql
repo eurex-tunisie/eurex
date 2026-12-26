@@ -1,6 +1,6 @@
 -- ============================================================================
 -- EUREX — Schéma PostgreSQL (Supabase) FINAL
--- Généré le 2026-10-09 — source : api/migrations/0001 … 0034 (SQLite)
+-- Généré le 2026-11-03 — source : api/migrations/0001 … 0047 (SQLite)
 -- État final après application de TOUTES les migrations (ALTER fusionnés dans
 -- les CREATE TABLE, reconstruction 0025 prise en compte).
 --
@@ -88,12 +88,24 @@ CREATE TABLE IF NOT EXISTS factures (
   tva_19 DOUBLE PRECISION DEFAULT 0,
   timbre DOUBLE PRECISION DEFAULT 1,
   total_ttc DOUBLE PRECISION DEFAULT 0,
+  journal TEXT DEFAULT 'VT J.C',
+  hors_caisse INTEGER DEFAULT 0,
   created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))
+);
+
+CREATE TABLE IF NOT EXISTS facture_corrections (
+  dossier_id TEXT NOT NULL,
+  numero_facture TEXT NOT NULL,
+  date_facture TEXT,
+  hors_caisse INTEGER DEFAULT 0,
+  updated_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')),
+  PRIMARY KEY (dossier_id, numero_facture)
 );
 
 CREATE TABLE IF NOT EXISTS rapport_modes (
   id TEXT PRIMARY KEY,
   dossier_id TEXT NOT NULL,
+  journal TEXT NOT NULL DEFAULT 'VT J.C',
   date_jour TEXT NOT NULL,
   especes DOUBLE PRECISION DEFAULT 0,
   cheques DOUBLE PRECISION DEFAULT 0,
@@ -102,7 +114,7 @@ CREATE TABLE IF NOT EXISTS rapport_modes (
   avoir DOUBLE PRECISION DEFAULT 0,
   credit DOUBLE PRECISION DEFAULT 0,
   created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')),
-  UNIQUE (dossier_id, date_jour)
+  UNIQUE (dossier_id, journal, date_jour)
 );
 
 -- ============================================================================
@@ -254,7 +266,8 @@ CREATE TABLE IF NOT EXISTS factures_scan (
   total_ttc DOUBLE PRECISION DEFAULT 0,
   created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')),
   code_client TEXT,
-  is_avoir BIGINT DEFAULT 0
+  is_avoir BIGINT DEFAULT 0,
+  pdf_path TEXT
 );
 
 CREATE TABLE IF NOT EXISTS ecritures_scan (
@@ -292,7 +305,9 @@ CREATE TABLE IF NOT EXISTS org_users (
   is_active BIGINT DEFAULT 1,
   created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')),
   role_label TEXT,
-  last_seen_at TEXT
+  last_seen_at TEXT,
+  hourly_cost_cents BIGINT,
+  hours_norm_seconds BIGINT DEFAULT 30600
 );
 
 CREATE TABLE IF NOT EXISTS org_clients (
@@ -346,7 +361,10 @@ CREATE TABLE IF NOT EXISTS org_tasks (
   created_by TEXT,
   created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')),
   done_by TEXT,
-  hidden BIGINT NOT NULL DEFAULT 0
+  hidden BIGINT NOT NULL DEFAULT 0,
+  norm_seconds BIGINT,
+  part TEXT CHECK (part IN ('entreprise','comptable')) DEFAULT 'comptable',
+  late_reason TEXT
 );
 
 CREATE TABLE IF NOT EXISTS org_expected_documents (
@@ -375,8 +393,33 @@ CREATE TABLE IF NOT EXISTS org_task_templates (
   frequency TEXT NOT NULL DEFAULT 'annuelle',
   export_scope TEXT,
   month BIGINT,
-  client_id TEXT
+  client_id TEXT,
+  norm_seconds BIGINT,
+  part TEXT CHECK (part IN ('entreprise','comptable')) DEFAULT 'comptable',
+  client_ids TEXT
 );
+
+-- 0046 — honoraires client et normes temporelles par dossier / tâche.
+CREATE TABLE IF NOT EXISTS org_dossier_billing (
+  dossier_id TEXT PRIMARY KEY,
+  quoted_cents BIGINT,
+  invoiced_cents BIGINT,
+  collected_cents BIGINT,
+  note TEXT,
+  updated_by TEXT,
+  updated_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))
+);
+CREATE INDEX IF NOT EXISTS idx_org_dossier_billing_updated ON org_dossier_billing(updated_at);
+
+CREATE TABLE IF NOT EXISTS org_dossier_task_norms (
+  dossier_id TEXT NOT NULL,
+  task_label TEXT NOT NULL,
+  norm_seconds BIGINT NOT NULL,
+  updated_by TEXT,
+  updated_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')),
+  PRIMARY KEY (dossier_id, task_label)
+);
+CREATE INDEX IF NOT EXISTS idx_org_dossier_task_norms_dossier ON org_dossier_task_norms(dossier_id);
 
 CREATE TABLE IF NOT EXISTS org_audit_log (
   id TEXT PRIMARY KEY,
@@ -435,9 +478,35 @@ CREATE TABLE IF NOT EXISTS org_time_entries (
   started_at TEXT NOT NULL,
   stopped_at TEXT,
   duration_seconds BIGINT DEFAULT 0,
+  -- 0054 — inactivite (sans souris/clavier) signalee pendant le chrono
+  idle_seconds BIGINT DEFAULT 0,
   notes TEXT,
   created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')),
-  note TEXT
+  note TEXT,
+  part TEXT CHECK (part IN ('entreprise','comptable')) DEFAULT 'comptable'
+);
+
+-- 0050 / 0052 — temps interne hors dossier (réunion, informatique, personnalisé)
+CREATE TABLE IF NOT EXISTS org_internal_time_entries (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  organization_id TEXT NOT NULL,
+  category TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  stopped_at TEXT,
+  duration_seconds BIGINT DEFAULT 0,
+  note TEXT,
+  created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))
+);
+
+CREATE TABLE IF NOT EXISTS org_internal_time_categories (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL,
+  code TEXT NOT NULL,
+  label TEXT NOT NULL,
+  created_by TEXT,
+  created_at TEXT DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')),
+  UNIQUE (organization_id, code)
 );
 
 -- 0014 / 0015 / 0016 / 0019 — échéances fiscales

@@ -14,12 +14,11 @@
 
 -- 2. Compte manager (affiché 'manager' via role_label ; rôle stocké 'expert'
 --    car le CHECK de org_users n'accepte que expert/comptable)
-INSERT INTO org_users (id, organization_id, full_name, email, password_hash, role, role_label)
-SELECT lower(hex(randomblob(16))), o.id, 'Abla', 'manager@eurex.tn',
-       'eurexmgr2026salt1:88cd2dc6ce957938373d196c4ed5a2616dc4d1cef2d28becec71ad1589e4e980',
-       'expert', 'manager'
-FROM organizations o
-WHERE NOT EXISTS (SELECT 1 FROM org_users u WHERE u.email = 'manager@eurex.tn');
+--    NOTE : l'INSERT utilisant role_label vit desormais dans 0024 (apres
+--    l'ALTER qui cree la colonne) — 0023 s'executait AVANT 0024 et cassait
+--    toute base fraiche ("table org_users has no column named role_label").
+--    Prod a recu la colonne par commande directe avant d'appliquer 0023,
+--    d'ou l'absence de panne en production. Deplace le 2026-12-21.
 
 -- 3. Remplacement intégral de la checklist (20 tâches du classeur Excel)
 --    Idempotent dans son ensemble : DELETE puis INSERT (réexécution = même état).
