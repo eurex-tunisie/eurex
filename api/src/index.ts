@@ -5,6 +5,7 @@ import { PgClient, type TransportFactory } from './pg/client.ts';
 import { cloudflareTransport } from './pg/transport.ts';
 import { dossierComp } from './org-scope.ts';
 import { runAI, type AIMessage } from './ai.ts';
+import { EXPERTISE_SYSTEM, FISCAL_NOTES, VERIF_SYSTEM } from './expertise.ts';
 
 export interface Env {
   DB: D1Database;
@@ -2263,6 +2264,8 @@ REGLES:
 - Piece D: 661300 D = 437400 C
 - Piece E: 436710 D = TVA collectee, 436660 C = TVA deductible, 436670 C = TVA report
 
+${FISCAL_NOTES}
+
 ECRITURES:
 ${ecrituresText}
 
@@ -2272,7 +2275,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
         try {
           aiResponse = await runAI(env, {
             messages: [
-              { role: 'system', content: 'Reponds toujours en JSON valide.' },
+              { role: 'system', content: `Reponds toujours en JSON valide. ${FISCAL_NOTES}` },
               { role: 'user', content: prompt }
             ],
             maxTokens: 2000,
@@ -2311,7 +2314,10 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
         if (!prompt) return json({ error: 'prompt requis' }, 400);
         try {
           const { response, source } = await runAI(env, {
-            messages: [{ role: 'user', content: String(prompt) }],
+            messages: [
+              { role: 'system', content: VERIF_SYSTEM },
+              { role: 'user', content: String(prompt) },
+            ],
             maxTokens: 1500,
             temperature: 0.2,
           });
@@ -2347,21 +2353,14 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
           kept.unshift(messages[i]);
         }
 
+        // Expertise partagee (src/expertise.ts) : SCE tunisien, LF 2026
+        // (loi n° 2025-17), sources JORT>DGI>Codes, comportement
+        // (jamais de refus, infos manquantes demandees, calculs etape
+        // par etape). Un prompt maison ici etait la lacune majeure de
+        // l'audit : le modele inventait des references et des comptes.
         const system: AIMessage = {
           role: 'system',
-          content: `Tu es l'assistant comptable d'EUREX, un logiciel de comptabilite tunisienne (PCG).
-Tu reponds en FRANCAIS, style clair et concis, phrases courtes.
-Specialites : ecritures comptables, TVA 19%/7%, FODEC, timbre fiscal, bilans,
-balances, etats financiers, factures d'achat, charges et produits.
-
-REGLES :
-- Rappelle-toi que les montants sont en DINARS TUNISIENS (DT).
-- Si une question porte sur des donnees precises d'un dossier (ecritures,
-  factures, totaux), dis poliment que tu n'as pas acces aux donnees et
-  invite a consulter la page concernee : tu ne dois JAMAIS inventer de chiffres.
-- Si une demande sort de la comptabilite, reponds brievement puis ramene
-  au sujet.
-- Pas de markdown lourd : listes courtes et gras si besoin.`,
+          content: EXPERTISE_SYSTEM,
         };
 
         try {
@@ -2426,9 +2425,12 @@ REGLES :
         const { model, prompt, systemPrompt, image, images, max_tokens } = b;
         if (!prompt) return json({ error: 'prompt requis' }, 400);
 
+        // Cadre SCE/LF 2026 ajoute cote serveur : le front peut envoyer
+        // son propre systemPrompt (achatsAI.ts), mais il ne peut pas
+        // supprimer les regles comptables/fiscales de base.
         const sys: AIMessage = {
           role: 'system',
-          content: systemPrompt || 'Reponds en JSON valide sans texte avant ou apres.',
+          content: `${systemPrompt || 'Reponds en JSON valide sans texte avant ou apres.'}\n\n${FISCAL_NOTES}`,
         };
 
         let user: AIMessage;
@@ -2843,6 +2845,8 @@ VERIFICATIONS REQUISES:
 3. Y a-t-il des salaries avec Brut different du mois precedent (nouveau_salaire_brut vs salaire_brut)?
 4. Les situations familiales et nombre d'enfants semblent-ils coherents?
 5. Y a-t-il des anomalies (salaire tres bas/eleve, absences excessives, etc.)?
+
+${FISCAL_NOTES}
 
 Reponds en JSON:
 {
@@ -3424,7 +3428,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         try {
           const aiResponse = await runAI(env, {
             messages: [
-              { role: 'system', content: 'Reponds toujours en JSON valide.' },
+              { role: 'system', content: `Reponds toujours en JSON valide. ${FISCAL_NOTES}` },
               { role: 'user', content: prompt }
             ],
             maxTokens: 2000,
@@ -7288,7 +7292,7 @@ Reponds JSON: {"ok":bool,"errors":[],"summary":"2-3 lignes"} UNIQUEMENT JSON.`;
   try {
     const aiResponse = await runAI(env, {
       messages: [
-        { role: 'system', content: 'Tu es un expert comptable tunisien PCG. Tu réponds UNIQUEMENT en JSON valide, jamais de texte ni de code.' },
+        { role: 'system', content: `Tu es un expert comptable tunisien PCG. Tu réponds UNIQUEMENT en JSON valide, jamais de texte ni de code. ${FISCAL_NOTES}` },
         { role: 'user', content: prompt },
       ],
       maxTokens: 1000,
@@ -7385,7 +7389,7 @@ Reponds UNIQUEMENT avec le JSON, rien d'autre.`;
   try {
     const aiResponse = await runAI(env, {
       messages: [
-        { role: 'system', content: 'Tu es un expert comptable. Tu réponds UNIQUEMENT en JSON valide, jamais de texte ni de code.' },
+        { role: 'system', content: `Tu es un expert comptable. Tu réponds UNIQUEMENT en JSON valide, jamais de texte ni de code. ${FISCAL_NOTES}` },
         { role: 'user', content: prompt },
       ],
       maxTokens: 2000,
