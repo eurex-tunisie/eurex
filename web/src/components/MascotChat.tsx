@@ -46,7 +46,6 @@ export default function MascotChat() {
   const [msgs, setMsgs] = useState<Msg[]>([GREETING]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  const [tilt, setTilt] = useState({ x: 0, y: 0 });
   const [pos, setPos] = useState<Pos | null>(loadPos);
   const [vp, setVp] = useState(() => ({
     w: typeof window === 'undefined' ? 1280 : window.innerWidth,
@@ -153,7 +152,6 @@ export default function MascotChat() {
     const dy = e.clientY - d.sy;
     if (!d.moved && Math.hypot(dx, dy) < 5) return; // seuil : distinguer clic / glisse
     d.moved = true;
-    setTilt({ x: 0, y: 0 });
     setPos({
       x: clamp(d.ox + dx, MARGIN, Math.max(MARGIN, vp.w - MARGIN - AVATAR)),
       y: clamp(d.oy + dy, MARGIN, Math.max(MARGIN, vp.h - MARGIN - AVATAR)),
@@ -301,15 +299,6 @@ export default function MascotChat() {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onClick={onAvatarClick}
-        onMouseMove={(e) => {
-          // Effet 3D : legere inclinaison vers le curseur (pas pendant un glisse)
-          if (reduced || dragRef.current) return;
-          const r = e.currentTarget.getBoundingClientRect();
-          const px = (e.clientX - r.left) / r.width - 0.5;
-          const py = (e.clientY - r.top) / r.height - 0.5;
-          setTilt({ x: -py * 14, y: px * 14 });
-        }}
-        onMouseLeave={() => setTilt({ x: 0, y: 0 })}
         aria-expanded={open}
         aria-label={open ? 'Fermer le chat avec Euri' : 'Parler avec Euri, la mascotte EUREX'}
         title="Parler avec Euri (glisse pour deplacer)"
@@ -322,8 +311,8 @@ export default function MascotChat() {
           height: AVATAR,
           background: 'transparent',
           touchAction: 'none', // le doigt glisse l'avatar au lieu de scroller
-          transform: `perspective(420px) rotateX(${tilt.x}deg) rotateY(${tilt.y}deg)`,
-          transition: 'transform 0.15s ease-out',
+          // Pas d'inclinaison souris ni de transform : seul l'animation
+          // du modele 3D bouge (mission 27/12/2026 : movements en plus retires).
         }}
       >
         <Mascot3D clip={busy ? 'thinking' : open ? 'wave' : 'idle'} reduced={reduced} />

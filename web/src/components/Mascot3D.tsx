@@ -7,9 +7,10 @@ import poster from '../assets/mascot/waving-poster.png';
 /**
  * Avatar 3D d'Euri.
  * - modele GLB : redressement auto (exports Tripo = Z-up), centrage, hauteur 1.8
- * - modele rigge (avec clips) : 'idle' en continu, 'wave' quand le chat est ouvert
- * - modele statique : animation procedurale riche (rebond, squash & stretch,
- *   inclinaisons, respiration) sans rotation ; chat ouvert = excitement
+ * - modele rigge (avec clips) : UNE SEULLE animation — clip 'idle' en
+ *   continu, 'wave' quand le chat est ouvert (aucune animation procedurale
+ *   cumulee : les mouvements en plus ont ete supprimes)
+ * - modele statique (sans clips) : animation procedurale de repli
  * - prefers-reduced-motion ou WebGL indisponible -> image fixe
  * - fond transparent (canvas alpha) : aucun fond blanc
  */
@@ -63,13 +64,15 @@ function EuriModel({ clip, reduced }: { clip: MascotClip; reduced: boolean }) {
     if (reduced) action.time = clip === 'wave' ? 0.7 : 1.2;
   }, [clip, reduced, rigged, actions]);
 
-  // Modele statique : animation procedurale riche, SANS rotation —
-  // rebond, squash & stretch, roulis/tangage/lacet, respiration.
-  // Tout est ecrit sur `anim` (groupe d'identite) pour ne pas toucher a la
-  // normalisation de `group`. Chat ouvert = il s'agite bien plus.
+  // Modele SANS clips uniquement : animation procedurale de repli
+  // (rebond, squash & stretch, inclinaisons, respiration).
+  // Si le modele est rigge (clips Idle/Wave/Thinking trouves), on ne
+  // touche A RIEN : seule l'animation du clip tourne — le rebond
+  // procedurale cumule avec le clip donnait des "mouvements en plus"
+  // (mission du 27/12/2026 : garder une seule animation).
   useFrame(({ clock }) => {
     const a = anim.current;
-    if (!a || reduced) return;
+    if (!a || reduced || rigged) return;
     const t = clock.elapsedTime;
     const excite = clip === 'wave';
 
