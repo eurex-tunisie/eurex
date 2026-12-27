@@ -100,6 +100,8 @@ test('expertise : sources ordonnees JORT > DGI > Codes > normes', () => {
 });
 
 test('expertise : jamais de reference fabriquee — repli "a verifier au JORT"', () => {
+  assert.match(EXPERTISE_SYSTEM, /REGLE ABSOLUE : n'ecris JAMAIS "article X du Code Y" de memoire/,
+    'regle en tete de prompt (position haute) — Q3 citait "art. 12 du Code des impots"');
   assert.match(EXPERTISE_SYSTEM, /N'INVENTE JAMAIS une reference juridique/);
   assert.match(EXPERTISE_SYSTEM, /texte a verifier au JORT/,
     'formule de repli obligatoire quand le modele n est pas sur');
