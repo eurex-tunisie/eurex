@@ -218,6 +218,10 @@ test('piege Q1/Q2 : exemples few-shot achat marchandises et avoir', () => {
     'Q2 avait repris le sens de l achat');
   assert.match(EXPERTISE_SYSTEM, /n'ecris MEME PAS "article X"/,
     'Q6 avait encore cite "article 13 du CDI"');
+  assert.match(EXPERTISE_SYSTEM, /WHITELIST : seules ces references peuvent etre citees sans verification/,
+    'liste blanche des seules references citables');
+  assert.match(EXPERTISE_SYSTEM, /TOUT autre numero d'article \(Code TVA, codes, articles inventes de memoire\) DOIT rester "texte a verifier au JORT"/,
+    'Q3 avait cite "art. 10/11 du Code TVA" de memoire');
 });
 
 test('piege Q7 : RAS — taux cite uniquement si sur', () => {
