@@ -29,7 +29,11 @@ export type MascotClip = keyof typeof CLIPS;
 
 function EuriModel({ clip, reduced }: { clip: MascotClip; reduced: boolean }) {
   const { scene, animations } = useGLTF(MODEL_URL);
-  const { actions } = useAnimations(animations);
+  // IMPORTANT : le 2e argument (root) est OBLIGATOIRE — sans lui, les
+  // getters de `actions` retournent undefined (actualRef.current = null)
+  // et AUCUN clip ne se joue jamais (c'etait le cas avant : seule
+  // l'animation procedurale bougeait, d'ou les "mouvements en plus").
+  const { actions } = useAnimations(animations, scene);
   const group = useRef<THREE.Group>(null); // pose normalisee (ecrit une fois)
   const anim = useRef<THREE.Group>(null); // animation (identite, ecrit chaque frame)
   const rigged = animations.length > 0;
