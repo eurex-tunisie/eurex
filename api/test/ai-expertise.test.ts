@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/index.ts';
-import { EXPERTISE_SYSTEM, FISCAL_NOTES, VERIF_SYSTEM } from '../src/expertise.ts';
+import { EXPERTISE_SYSTEM, FISCAL_NOTES, VERIF_SYSTEM, VERIF_LIBRE_SYSTEM } from '../src/expertise.ts';
 
 type Seen = { model: string; messages: any[] };
 
@@ -257,7 +257,7 @@ test('chat : le system est EXPERTISE_SYSTEM (jamais un prompt client)', async ()
   assert.ok(typeof data.source === 'string');
 });
 
-test('verify : system VERIF_SYSTEM devant le prompt client, format intact', async () => {
+test('verify : system VERIF_LIBRE (texte libre) devant le prompt client, format intact', async () => {
   const seen: Seen[] = [];
   const res = await worker.fetch(post('/api/ai/verify', {
     prompt: 'Verifie: TVA 19% sur 100 = 19',
@@ -266,12 +266,16 @@ test('verify : system VERIF_SYSTEM devant le prompt client, format intact', asyn
   assert.equal(res.status, 200);
   const [sys, user] = seen[0].messages;
   assert.equal(sys.role, 'system');
-  assert.equal(sys.content, VERIF_SYSTEM);
+  // Le front (DossierPage) attend du texte "3 lignes max", pas du JSON :
+  // VERIF_SYSTEM (JSON strict) etait le piege d'audit du 27/12/2026.
+  assert.equal(sys.content, VERIF_LIBRE_SYSTEM);
+  assert.match(sys.content, /SANS JSON sauf si la consigne demande un schema precis/);
   assert.match(user.content, /TVA 19% sur 100 = 19/, 'le prompt client n est pas ecrase');
 
   const data = await res.json() as any;
   assert.equal(data.ok, true);
   assert.equal(data.response, 'reponse du modele');
+  assert.ok(Array.isArray(data.anomalies), 'champ anomalies additif attendu');
 });
 
 test('achats : le systemPrompt client est AUGMENTE, jamais remplace', async () => {

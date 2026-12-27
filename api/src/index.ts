@@ -5,7 +5,8 @@ import { PgClient, type TransportFactory } from './pg/client.ts';
 import { cloudflareTransport } from './pg/transport.ts';
 import { dossierComp } from './org-scope.ts';
 import { runAI, type AIMessage } from './ai.ts';
-import { EXPERTISE_SYSTEM, FISCAL_NOTES, VERIF_SYSTEM } from './expertise.ts';
+import { EXPERTISE_SYSTEM, FISCAL_NOTES, VERIF_SYSTEM, VERIF_LIBRE_SYSTEM } from './expertise.ts';
+import { detectAnomalies, journaliseAnomalies } from './aiGuard.ts';
 
 export interface Env {
   DB: D1Database;
@@ -778,7 +779,7 @@ const MASCOT_SYSTEM = `Tu es Euri, la mascotte interactive d'EUREX, un logiciel 
 Personnalite : amical, bref, serviable — tu parles comme un collega de cabinet, pas comme un manuel.
 Reponds en francais simple en 2 phrases maximum, sans markdown, sans listes, sans emoji.
 Aide l'utilisateur sur l'application EUREX (dossiers, journaux, ecritures, etats financiers, achats, BAUD, SCANFLASH) et sur les bases de la comptabilite tunisienne.
-Si la question sort de ce cadre, redis poliment que tu es Euri, la mascotte d'EUREX, et propose de l'aider avec l'application. Ne donne jamais de conseil fiscal ou juridique officiel : orientation uniquement.`;
+Si la question sort de ce cadre, redis poliment que tu es Euri, la mascotte d'EUREX, et propose de l'aider avec l'application. Ne donne jamais de conseil fiscal ou juridique officiel : orientation uniquement, et renvoie toujours au JORT pour un texte — n'invente jamais d'article de loi. Tu comprends aussi l'arabe (dialecte tunisien) mais tu reponds en francais.`;
 
 // --- BASCULE BACKEND : D1 / Supabase ----------------------------------------
 // Cle KV "__backend/mode" = 'supabase' : le Worker execute les requetes lui-meme
@@ -2264,8 +2265,6 @@ REGLES:
 - Piece D: 661300 D = 437400 C
 - Piece E: 436710 D = TVA collectee, 436660 C = TVA deductible, 436670 C = TVA report
 
-${FISCAL_NOTES}
-
 ECRITURES:
 ${ecrituresText}
 
@@ -2275,7 +2274,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
         try {
           aiResponse = await runAI(env, {
             messages: [
-              { role: 'system', content: `Reponds toujours en JSON valide. ${FISCAL_NOTES}` },
+              { role: 'system', content: VERIF_SYSTEM },
               { role: 'user', content: prompt }
             ],
             maxTokens: 2000,
@@ -2307,7 +2306,9 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
       // --- AI VERIFY TVA 19% ---
       // Chaine multi-fournisseurs (src/ai.ts) : Cloudflare -> workers de
       // secours -> Gemini -> OpenRouter. Reponse brute conservee : le
-      // front-end en parse les 3 lignes attendues.
+      // front-en (DossierPage.tsx) attend du TEXTE libre "3 lignes max",
+      // pas du JSON — d'ou VERIF_LIBRE_SYSTEM (piège d'audit 27/12/2026 :
+      // VERIF_SYSTEM (JSON strict) avait ete branche par erreur).
       if (path === '/api/ai/verify' && method === 'POST') {
         const b = await request.json() as any;
         const { prompt } = b;
@@ -2315,13 +2316,15 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
         try {
           const { response, source } = await runAI(env, {
             messages: [
-              { role: 'system', content: VERIF_SYSTEM },
+              { role: 'system', content: VERIF_LIBRE_SYSTEM },
               { role: 'user', content: String(prompt) },
             ],
             maxTokens: 1500,
             temperature: 0.2,
           });
-          return json({ ok: true, response, source });
+          const anomalies = detectAnomalies(response);
+          journaliseAnomalies('ai/verify', source, anomalies);
+          return json({ ok: true, response, source, anomalies });
         } catch (e: any) {
           return json({ error: 'AI error: ' + e.message }, 500);
         }
@@ -2369,7 +2372,12 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
             maxTokens: 1200,
             temperature: 0.3,
           });
-          return json({ ok: true, response, source });
+          // Garde-fou (src/aiGuard.ts) : la reponse est signalee si elle
+          // contient une reference fabriquee, un bareme improvise, un
+          // montant negatif ou un refus — jamais reecrite.
+          const anomalies = detectAnomalies(response);
+          journaliseAnomalies('ai/chat', source, anomalies);
+          return json({ ok: true, response, source, anomalies });
         } catch (e: any) {
           return json({ error: 'AI error: ' + e.message }, 500);
         }
@@ -2393,7 +2401,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
           // Chaine gratuite (src/ai.ts) : Cloudflare -> workers de secours ->
           // Gemini -> OpenRouter. Sans elle, le quota Workers AI epuise tue
           // Euri jusqu'au lendemain (10 000 neurons/jour partages).
-          const { response } = await runAI(env, {
+          const { response, source } = await runAI(env, {
             messages: [
               { role: 'system', content: MASCOT_SYSTEM },
               ...history,
@@ -2402,6 +2410,9 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
             maxTokens: 300,
             temperature: 0.6,
           });
+          // Garde-fou leger : journalise les anomalies, sans changer le
+          // contrat { ok, reply } affiche par le widget.
+          journaliseAnomalies('mascot/chat', source, detectAnomalies(response));
           const reply = response.trim();
           return json({ ok: true, reply: reply || '...' });
         } catch (e: any) {
@@ -2455,6 +2466,8 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
             maxTokens: max_tokens || 2000,
             temperature: 0.1,
           });
+          // Journalise les anomalies sans toucher au contrat { ok, response }.
+          journaliseAnomalies('achats/ai', source, detectAnomalies(response));
           // "fallback" historique : le front l'affiche comme badge.
           return json({ ok: true, response, source, fallback: source !== 'cloudflare' });
         } catch (e: any) {
@@ -3428,7 +3441,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         try {
           const aiResponse = await runAI(env, {
             messages: [
-              { role: 'system', content: `Reponds toujours en JSON valide. ${FISCAL_NOTES}` },
+              { role: 'system', content: VERIF_SYSTEM },
               { role: 'user', content: prompt }
             ],
             maxTokens: 2000,
