@@ -115,8 +115,10 @@ export const api = {
     tabAmt: (data: any, signal?: AbortSignal) => req<any>('/ef/tab-amt', { method: 'POST', body: JSON.stringify(data), signal }),
   },
   // Mascotte interactive : conversation avec l'assistant EUREX (Workers AI)
+  // "source"/"model"/"switched" additifs (Multi-AI) : le widget affiche
+  // le modele utilise ; le contrat { ok, reply } d'origine est conserve.
   mascotChat: (message: string, history: { role: 'user' | 'assistant'; content: string }[] = []) =>
-    req<{ ok: boolean; reply: string }>('/mascot/chat', {
+    req<{ ok: boolean; reply: string; source?: string; model?: string; switched?: boolean }>('/mascot/chat', {
       method: 'POST',
       body: JSON.stringify({ message, history }),
     }),

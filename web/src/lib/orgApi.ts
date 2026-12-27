@@ -694,6 +694,22 @@ export const orgApi = {
 
   // Expert-only
   getComptables: () => req<OrgComptable[]>('/org/comptables'),
+  // Multi-AI (Parametres > IA) : statut, config et test des fournisseurs.
+  // Reserves expert/manager cote serveur ; aucun secret n'est renvoye.
+  getAIStatus: () => req<{
+    config: {
+      mode: 'auto' | 'manual';
+      defaultId: string; secondaryId: string;
+      disabled: string[];
+      taskModels: Record<string, string>;
+      anonymize: boolean; externalAllowed: boolean;
+    };
+    providers: { id: string; label: string; kind: string; cost: string; configured: boolean; enabled: boolean; quotaBlocked: boolean }[];
+    log: { ts: string; provider: string; model: string; task: string; ms: number; ok: boolean; error?: string }[];
+    allQuotasExhausted: boolean;
+  }>('/ai/status'),
+  saveAIConfig: (cfg: unknown) => req<any>('/ai/config', { method: 'POST', body: JSON.stringify(cfg) }),
+  testAIProvider: (id: string) => req<{ ok: boolean; ms: number; model?: string; error?: string }>('/ai/test', { method: 'POST', body: JSON.stringify({ id }) }),
   getComptableDetail: (id: string) => req<any>(`/org/comptables/${id}/detail`),
   createComptable: (d: { full_name: string; email: string; password: string; role: 'comptable' | 'manager' | 'expert'; hourly_cost_cents?: number | null }) => req<any>('/org/comptables', { method: 'POST', body: JSON.stringify(d) }),
   getDossierCost: (dossierId: string) => req<{ time_cost_by_user: { user_id: string; full_name: string; role: string | null; role_label: string | null; seconds: number; hourly_cost_cents: number | null; cost_cents: number | null }[]; total_time_cost_cents: number | null; time_cost_complete: boolean }>(`/org/dossiers/${dossierId}/cost`),

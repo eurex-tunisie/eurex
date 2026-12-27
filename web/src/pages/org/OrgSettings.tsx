@@ -7,11 +7,12 @@ import { monthLabel } from '../../lib/orgMonths';
 import { isValidEmail, isValidPassword } from '../../lib/orgValidate';
 import { SkeletonSection } from '../../components/Skeleton';
 import PwdField from '../../components/PwdField';
-import { Settings, Users, ListChecks, Plus, Trash2, Eye, EyeOff, RefreshCw, Pencil, Check, X } from 'lucide-react';
+import { Settings, Users, ListChecks, Plus, Trash2, Eye, EyeOff, RefreshCw, Pencil, Check, X, Bot } from 'lucide-react';
+import OrgSettingsAI from './OrgSettingsAI';
 
 type BillingForm = { invoiced: string; note: string };
 
-type Tab = 'templates' | 'comptables' | 'trash' | 'heures';
+type Tab = 'templates' | 'comptables' | 'trash' | 'heures' | 'ia';
 type Role = 'comptable' | 'manager' | 'expert';
 
 const ROLE_LABEL: Record<string, string> = { comptable: 'Comptable', manager: 'Manager', expert: 'Expert' };
@@ -318,6 +319,7 @@ export default function OrgSettings() {
           { key: 'templates' as Tab, label: t('templates.title'), icon: <ListChecks size={14} /> },
           { key: 'comptables' as Tab, label: 'Comptables', icon: <Users size={14} /> },
           { key: 'heures' as Tab, label: 'Heures & coûts', icon: <Settings size={14} /> },
+          { key: 'ia' as Tab, label: 'Intelligence artificielle', icon: <Bot size={14} /> },
           { key: 'trash' as Tab, label: 'Corbeille', icon: <Trash2 size={14} /> },
         ]).map(t2 => (
           <button
@@ -333,6 +335,7 @@ export default function OrgSettings() {
       </div>
 
       {/* Tab: Templates */}
+      {tab === 'ia' && <OrgSettingsAI />}
       {tab === 'templates' && (
         <div className="space-y-3">
           <div className="card p-4">

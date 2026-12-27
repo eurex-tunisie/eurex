@@ -1,6 +1,6 @@
 # Rapport de suite EUREX AI — mission audit du 27/12/2026
 
-Genere le : 2026-12-27T09:22:20.112Z — 80 cas enregistres.
+Genere le : 2026-12-27T10:10:46.812Z — 80 cas enregistres.
 
 | ID | Categorie | Question | Reponse attendue | Reponse obtenue | Resultat | Explication | Gravite |
 |---|---|---|---|---|---|---|---|

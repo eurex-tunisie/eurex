@@ -11,7 +11,7 @@ import wavingPoster from '../assets/mascot/waving-poster.png';
  * - prefers-reduced-motion : image fixe, aucune animation
  * - Panneau de chat qui suit l'avatar (toujours dans le viewport)
  */
-type Msg = { role: 'user' | 'assistant'; content: string };
+type Msg = { role: 'user' | 'assistant'; content: string; model?: string };
 
 const GREETING: Msg = {
   role: 'assistant',
@@ -103,8 +103,9 @@ export default function MascotChat() {
     setBusy(true);
     try {
       const history = next.slice(0, -1).slice(-10);
-      const { reply } = await api.mascotChat(text, history);
-      setMsgs((m) => [...m, { role: 'assistant', content: reply }]);
+      const { reply, model } = await api.mascotChat(text, history);
+      // "model" additif : affiche sous la reponse (mission Multi-AI).
+      setMsgs((m) => [...m, { role: 'assistant', content: reply, model }]);
     } catch {
       setMsgs((m) => [
         ...m,
@@ -229,18 +230,25 @@ export default function MascotChat() {
             aria-live="polite"
           >
             {msgs.map((m, i) => (
-              <div
-                key={i}
-                className={`max-w-[85%] px-3 py-2 rounded-2xl text-sm leading-snug whitespace-pre-wrap break-words ${
-                  m.role === 'user' ? 'ml-auto' : ''
-                }`}
-                style={
-                  m.role === 'user'
-                    ? { background: 'var(--accent)', color: '#fff' }
-                    : { background: 'var(--accent-soft)', color: 'var(--label)' }
-                }
-              >
-                {m.content}
+              <div key={i} className={m.role === 'user' ? 'max-w-[85%] ml-auto' : 'max-w-[85%]'}>
+                <div
+                  className={`px-3 py-2 rounded-2xl text-sm leading-snug whitespace-pre-wrap break-words ${
+                    m.role === 'user' ? 'ml-auto' : ''
+                  }`}
+                  style={
+                    m.role === 'user'
+                      ? { background: 'var(--accent)', color: '#fff' }
+                      : { background: 'var(--accent-soft)', color: 'var(--label)' }
+                  }
+                >
+                  {m.content}
+                </div>
+                {/* Badge modele utilise (Multi-AI) : discret, sous la reponse */}
+                {m.role === 'assistant' && m.model && (
+                  <div className="text-[9px] text-right text-gray-400 mt-0.5 pr-1 select-none" title="Modèle ayant généré cette réponse">
+                    {m.model}
+                  </div>
+                )}
               </div>
             ))}
             {busy && (

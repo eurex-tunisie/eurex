@@ -7,6 +7,13 @@ import { dossierComp } from './org-scope.ts';
 import { runAI, type AIMessage } from './ai.ts';
 import { EXPERTISE_SYSTEM, FISCAL_NOTES, VERIF_SYSTEM, VERIF_LIBRE_SYSTEM } from './expertise.ts';
 import { detectAnomalies, journaliseAnomalies } from './aiGuard.ts';
+// AI Gateway (Multi-AI, mission 27/12/2026) : selection, fallback
+// informe, config KV et journal technique. La chaine src/ai.ts reste
+// utilisee par les autres endpoints (aucun changement de contrat).
+import {
+  runGateway, detectTask, checkRateLimit, getStatus, saveConfig, testProvider,
+  type GatewayEnv, type ProviderId,
+} from './aiGateway.ts';
 
 export interface Env {
   DB: D1Database;
@@ -43,6 +50,14 @@ export interface Env {
   // wrangler secret put OPENROUTER_API_KEY  (openrouter.ai/settings/keys)
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;    // defaut: un modele suffixe :free
+  // --- Multi-AI (src/aiGateway.ts) ---
+  // wrangler secret put GROQ_API_KEY  (console.groq.com/keys) — free tier
+  GROQ_API_KEY?: string;
+  GROQ_MODEL?: string;          // defaut: llama-3.3-70b-versatile
+  // URL publique d'un serveur Ollama (tunnel/serveur du cabinet) :
+  // wrangler secret put OLLAMA_URL — sans elle, l'adaptateur est inactif.
+  OLLAMA_URL?: string;
+  OLLAMA_MODEL?: string;        // defaut: llama3.2
 }
 
 function genId(): string {
@@ -2345,6 +2360,13 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
         const lastUser = [...messages].reverse().find(m => m.role === 'user');
         if (!lastUser) return json({ error: 'messages requis' }, 400);
 
+        // Limitation de requetes par IP (KV, 120/10 min) : protection
+        // contre les abus. Sans KV (tests locaux) la limite est inactive.
+        const ip = request.headers.get('cf-connecting-ip') || 'anonyme';
+        if (!(await checkRateLimit(env as GatewayEnv, ip))) {
+          return json({ error: 'Trop de requetes IA — reessaie dans quelques minutes' }, 429);
+        }
+
         // Historique tronque au-dela de ~6 000 caracteres : un historique
         // illimite finit par faire echouer le quota bien avant la memoire.
         let kept: AIMessage[] = [];
@@ -2367,19 +2389,59 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
         };
 
         try {
-          const { response, source } = await runAI(env, {
+          // AI Gateway : selection du fournisseur (auto par tache ou
+          // manuel), fallback uniquement sur erreur technique, journal.
+          const task = detectTask(typeof lastUser.content === 'string' ? lastUser.content : '');
+          const { response, source, model, switched } = await runGateway(env as GatewayEnv, {
             messages: [system, ...kept],
             maxTokens: 1200,
             temperature: 0.3,
-          });
+          }, { task });
           // Garde-fou (src/aiGuard.ts) : la reponse est signalee si elle
           // contient une reference fabriquee, un bareme improvise, un
           // montant negatif ou un refus — jamais reecrite.
           const anomalies = detectAnomalies(response);
           journaliseAnomalies('ai/chat', source, anomalies);
-          return json({ ok: true, response, source, anomalies });
+          // Contrat { ok, response, source } conserve ; "model" et
+          // "switched" sont additifs (affichage du modele utilise).
+          return json({ ok: true, response, source, model, switched, anomalies });
         } catch (e: any) {
           return json({ error: 'AI error: ' + e.message }, 500);
+        }
+      }
+
+      // --- MULTI-AI : configuration et statut (Parametres > IA) ---
+      // Reserves au role expert/manager (meme garde que /api/org/comptables).
+      // Aucun secret n'est renvoye : seulement configured (booleen).
+      if (path === '/api/ai/status' && method === 'GET') {
+        const user = await verifyOrgToken(request);
+        if (!user || !isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert' }, 403);
+        return json(await getStatus(env as GatewayEnv));
+      }
+
+      if (path === '/api/ai/config' && method === 'POST') {
+        const user = await verifyOrgToken(request);
+        if (!user || !isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert' }, 403);
+        const b = await request.json() as any;
+        try {
+          const config = await saveConfig(env as GatewayEnv, b);
+          return json({ ok: true, config });
+        } catch (e: any) {
+          return json({ error: e.message }, 400);
+        }
+      }
+
+      if (path === '/api/ai/test' && method === 'POST') {
+        const user = await verifyOrgToken(request);
+        if (!user || !isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert' }, 403);
+        const b = await request.json() as any;
+        const id = String(b?.id || '');
+        try {
+          const result = await testProvider(env as GatewayEnv, id as ProviderId);
+          return json({ ok: result.ok, ...result });
+        } catch (e: any) {
+          // id inconnu ou erreur inattendue : reponse propre, pas de 500.
+          return json({ ok: false, ms: 0, error: e.message }, 400);
         }
       }
 
@@ -2398,10 +2460,11 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
               .map((m: any) => ({ role: m.role, content: m.content }))
           : [];
         try {
-          // Chaine gratuite (src/ai.ts) : Cloudflare -> workers de secours ->
-          // Gemini -> OpenRouter. Sans elle, le quota Workers AI epuise tue
-          // Euri jusqu'au lendemain (10 000 neurons/jour partages).
-          const { response, source } = await runAI(env, {
+          // AI Gateway (src/aiGateway.ts) : meme chaine gratuite qu'avant
+          // (Cloudflare -> secours -> Gemini -> OpenRouter -> Groq ->
+          // Ollama si configures), avec selection auto/manuel et journal.
+          // Sans KV, le comportement est strictement identique a runAI.
+          const { response, source, model, switched } = await runGateway(env as GatewayEnv, {
             messages: [
               { role: 'system', content: MASCOT_SYSTEM },
               ...history,
@@ -2409,12 +2472,14 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
             ],
             maxTokens: 300,
             temperature: 0.6,
-          });
+          }, { task: 'general' });
           // Garde-fou leger : journalise les anomalies, sans changer le
           // contrat { ok, reply } affiche par le widget.
           journaliseAnomalies('mascot/chat', source, detectAnomalies(response));
           const reply = response.trim();
-          return json({ ok: true, reply: reply || '...' });
+          // "source"/"model"/"switched" additifs : le widget affiche le
+          // modele utilise sous la reponse (mission Multi-AI).
+          return json({ ok: true, reply: reply || '...', source, model, switched });
         } catch (e: any) {
           return json({ error: 'AI error: ' + e.message }, 500);
         }

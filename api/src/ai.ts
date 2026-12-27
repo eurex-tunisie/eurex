@@ -50,19 +50,21 @@ export interface AIEnv {
   OPENROUTER_MODEL?: string;
 }
 
-const CF_TEXT_MODEL = '@cf/meta/llama-3.1-8b-instruct-fast';
-const CF_VISION_MODELS = [
+// Exports : le gateway Multi-AI (src/aiGateway.ts) reutilise ces modeles
+// pour afficher "quel modele a repondu" sans les dupliquer.
+export const CF_TEXT_MODEL = '@cf/meta/llama-3.1-8b-instruct-fast';
+export const CF_VISION_MODELS = [
   '@cf/meta/llama-4-scout-17b-16e-instruct',
   '@cf/meta/llama-3.2-11b-vision-instruct',
 ];
 
 // Free tier Google : les modeles Flash-Lite. Surchargeables par variable
 // d'environnement GEMINI_MODEL si Google change la catalogue.
-const DEFAULT_GEMINI_MODEL = 'gemini-3.1-flash-lite';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 
 // Modeles OpenRouter suffixes :free (prix prompt/completion = 0).
 // Essayes dans l'ordre : le premier disponible sert, les autres si rate-limit.
-const DEFAULT_OPENROUTER_MODELS = [
+export const DEFAULT_OPENROUTER_MODELS = [
   'google/gemma-4-31b-it:free',
   'nvidia/nemotron-3.5-lightning:free',
   'z-ai/glm-5.3:free',
@@ -85,7 +87,7 @@ export function hasImage(messages: AIMessage[]): boolean {
 // ------------------------------------------------------------
 // 1. Cloudflare Workers AI (binding du Worker)
 // ------------------------------------------------------------
-async function runCloudflare(env: AIEnv, opts: AIRunOptions): Promise<string> {
+export async function runCloudflare(env: AIEnv, opts: AIRunOptions): Promise<string> {
   const vision = hasImage(opts.messages);
   const models = vision ? CF_VISION_MODELS : [CF_TEXT_MODEL];
   let lastErr: unknown = new Error('aucun modele Cloudflare disponible');
@@ -120,7 +122,7 @@ export function toChatFallbackUrl(url: string): string {
   return url.replace(/\/api\/achats\/ai\/?$/, '/api/ai/chat');
 }
 
-async function runFallbackWorkers(env: AIEnv, opts: AIRunOptions): Promise<string> {
+export async function runFallbackWorkers(env: AIEnv, opts: AIRunOptions): Promise<string> {
   const urls = (env.AI_FALLBACK_URLS || '').split(',').map(s => s.trim()).filter(Boolean);
   if (urls.length === 0) throw new Error('AI_FALLBACK_URLS absent');
 
@@ -151,7 +153,7 @@ async function runFallbackWorkers(env: AIEnv, opts: AIRunOptions): Promise<strin
 // ------------------------------------------------------------
 // 3. Google Gemini (free tier) — compatible OpenAI
 // ------------------------------------------------------------
-async function runGemini(env: AIEnv, opts: AIRunOptions): Promise<string> {
+export async function runGemini(env: AIEnv, opts: AIRunOptions): Promise<string> {
   const key = env.GEMINI_API_KEY;
   if (!key) throw new Error('GEMINI_API_KEY absent');
 
@@ -178,7 +180,7 @@ async function runGemini(env: AIEnv, opts: AIRunOptions): Promise<string> {
 // ------------------------------------------------------------
 // 4. OpenRouter (modeles :free)
 // ------------------------------------------------------------
-async function runOpenRouter(env: AIEnv, opts: AIRunOptions): Promise<string> {
+export async function runOpenRouter(env: AIEnv, opts: AIRunOptions): Promise<string> {
   const key = env.OPENROUTER_API_KEY;
   if (!key) throw new Error('OPENROUTER_API_KEY absent');
 
