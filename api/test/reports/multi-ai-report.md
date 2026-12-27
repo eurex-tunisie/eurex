@@ -96,7 +96,7 @@ cd api
 npx wrangler secret put GROQ_API_KEY     # cle sur console.groq.com/keys (free tier)
 npx wrangler secret put OLLAMA_URL       # ex: https://ollama.cabinet.tn (optionnel)
 # variables d'environnement optionnelles (wrangler.jsonc / dashboard) :
-#   GROQ_MODEL (defaut llama-3.3-70b-versatile), OLLAMA_MODEL (defaut llama3.2)
+#   GROQ_MODEL (defaut openai/gpt-oss-120b), OLLAMA_MODEL (defaut llama3.2)
 ```
 Sans ces secrets, les adaptateurs Groq/Ollama restent "Non configure" — rien ne casse.
 

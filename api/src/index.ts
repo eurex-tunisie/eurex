@@ -53,7 +53,7 @@ export interface Env {
   // --- Multi-AI (src/aiGateway.ts) ---
   // wrangler secret put GROQ_API_KEY  (console.groq.com/keys) — free tier
   GROQ_API_KEY?: string;
-  GROQ_MODEL?: string;          // defaut: llama-3.3-70b-versatile
+  GROQ_MODEL?: string;          // defaut: openai/gpt-oss-120b
   // URL publique d'un serveur Ollama (tunnel/serveur du cabinet) :
   // wrangler secret put OLLAMA_URL — sans elle, l'adaptateur est inactif.
   OLLAMA_URL?: string;
@@ -2438,7 +2438,8 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"name":"detail","status":"
         const id = String(b?.id || '');
         try {
           const result = await testProvider(env as GatewayEnv, id as ProviderId);
-          return json({ ok: result.ok, ...result });
+          // result contient deja "ok" : on le renvoie tel quel.
+          return json(result);
         } catch (e: any) {
           // id inconnu ou erreur inattendue : reponse propre, pas de 500.
           return json({ ok: false, ms: 0, error: e.message }, 400);

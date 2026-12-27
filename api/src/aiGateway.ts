@@ -116,9 +116,10 @@ export interface ProviderAdapter {
   model: (env: GatewayEnv, opts?: AIRunOptions) => string;
 }
 
-// Modele OpenRouter Groq par defaut : free tier Groq (verifier la
-// disponibilite sur console.groq.com avant activation en production).
-const GROQ_DEFAULT_MODEL = 'llama-3.3-70b-versatile';
+// Modele Groq par defaut (free tier, verifie en production le
+// 27/12/2026 : llama-3.3-70b versatille n'existe plus sur le compte,
+// gpt-oss-120b repond en ~850 ms avec les bons comptes D/C).
+const GROQ_DEFAULT_MODEL = 'openai/gpt-oss-120b';
 // Ollama : modele local par defaut, surchargeable par OLLAMA_MODEL.
 const OLLAMA_DEFAULT_MODEL = 'llama3.2';
 
