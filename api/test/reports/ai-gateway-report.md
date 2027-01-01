@@ -1,6 +1,6 @@
 # Rapport suite MULTI-AI GATEWAY — mission du 27/12/2026
 
-Genere le : 2026-12-27T10:10:46.442Z — 20 cas enregistres.
+Genere le : 2027-01-01T06:39:03.324Z — 20 cas enregistres.
 Couverture : 10 fallback + 10 securite/confidentialite.
 (20 compta + 20 fiscalite + 15 audit + 15 anomalies : ai-suite.test.ts)
 
@@ -25,6 +25,6 @@ Couverture : 10 fallback + 10 securite/confidentialite.
 | S07 | securite | Anonymisation PII sans casser les calculs ? | PII masquee, montants intacts | Contact : [email] ou [tel], CNSS [numero]. Montant : 11 900,00 DT (TVA 1 900,00). | PASS | ou PII fuitee, ou montants alteres (calculs faux) | critique |
 | S08 | securite | Kill-switch des appels externes ? | aucun appel vers gemini/openrouter/groq | externes=0 source=fallback-workers | PASS | donnees envoyees a un tiers malgre le switch | critique |
 | S09 | securite | Registre 100% gratuit ? | aucun fournisseur payant, kinds valides | ids=cloudflare,fallback-workers,gemini,openrouter,groq,ollama | PASS | un fournisseur payant pourrait etre sélectionne (budget 0 DT viole) | critique |
-| S10 | securite | Le journal contient-il du contenu ? | metadonnees seulement, zero message | [{"ts":"2026-12-27T10:10:46.441Z","provider":"fallback-workers","model":"worker-secours","task":"n/a | PASS | confidentialite violee (donnees dossier en log) | majeur |
+| S10 | securite | Le journal contient-il du contenu ? | metadonnees seulement, zero message | [{"ts":"2027-01-01T06:39:03.324Z","provider":"fallback-workers","model":"worker-secours","task":"n/a | PASS | confidentialite violee (donnees dossier en log) | majeur |
 
 ## Synthese : 20 PASS / 0 FAIL

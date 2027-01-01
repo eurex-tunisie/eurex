@@ -1,7 +1,11 @@
 // Regle du cabinet sur le perimetre des avancements : un avancement ne compte
-// que les mois DEJA ECOULES (en fevrier -> janvier seul ; en mars -> janvier +
-// fevrier ; etc.), et les taches annuelles (month null) ne comptent qu'en
-// decembre. La regle est volontairement isolee dans monthInScope() et prend le
+// que les mois DEJA ECOULES et le mois EN COURS (en fevrier -> janvier +
+// fevrier ; en mars -> janvier + fevrier + mars ; etc.), et les taches
+// annuelles (month null) ne comptent qu'en decembre. Correctif du 01/01/2027 :
+// l ancienne regle strictement « mois ecoules » (month < curMonth) laissait
+// janvier sans aucun mois comptable — tous les compteurs du dashboard courant
+// affichaient 0/0 alors que les dossiers avaient bien leurs taches.
+// La regle est volontairement isolee dans monthInScope() et prend le
 // mois et l'annee en parametres : le test est donc independant de la date du
 // jour. Sans ce test, une regression remettrait les mois non commences dans le
 // denominateur (tous les avancements s'effondrent) ou exclurait a jamais un
@@ -15,31 +19,32 @@ const SRC = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
 // Annee de reference (exercice courant) : le mois passe en 3e argument.
 const Y = 2026;
 
-test('fevrier : janvier seul compte, fevrier est exclu', () => {
+test('fevrier : janvier + fevrier comptent, mars est exclu', () => {
   assert.equal(monthInScope(1, Y, 2, Y), true);
-  assert.equal(monthInScope(2, Y, 2, Y), false);
+  assert.equal(monthInScope(2, Y, 2, Y), true);
   assert.equal(monthInScope(3, Y, 2, Y), false);
   assert.equal(monthInScope(12, Y, 2, Y), false);
 });
 
-test('mars : janvier + fevrier, mars exclu', () => {
+test('mars : janvier a mars comptent, avril exclu', () => {
   assert.equal(monthInScope(1, Y, 3, Y), true);
   assert.equal(monthInScope(2, Y, 3, Y), true);
-  assert.equal(monthInScope(3, Y, 3, Y), false);
+  assert.equal(monthInScope(3, Y, 3, Y), true);
+  assert.equal(monthInScope(4, Y, 3, Y), false);
 });
 
-test('octobre : janvier a septembre comptes, octobre a decembre exclus', () => {
-  for (let m = 1; m <= 9; m++) assert.equal(monthInScope(m, Y, 10, Y), true, 'mois ' + m);
-  for (let m = 10; m <= 12; m++) assert.equal(monthInScope(m, Y, 10, Y), false, 'mois ' + m);
+test('octobre : janvier a octobre comptent, novembre a decembre exclus', () => {
+  for (let m = 1; m <= 10; m++) assert.equal(monthInScope(m, Y, 10, Y), true, 'mois ' + m);
+  for (let m = 11; m <= 12; m++) assert.equal(monthInScope(m, Y, 10, Y), false, 'mois ' + m);
 });
 
-test('janvier : aucun mois mensuel ne compte encore', () => {
-  for (let m = 1; m <= 12; m++) assert.equal(monthInScope(m, Y, 1, Y), false, 'mois ' + m);
+test('janvier : seul janvier compte (le dashboard calcule des le 1er janvier)', () => {
+  assert.equal(monthInScope(1, Y, 1, Y), true);
+  for (let m = 2; m <= 12; m++) assert.equal(monthInScope(m, Y, 1, Y), false, 'mois ' + m);
 });
 
-test('decembre : les 11 premiers mois comptent, decembre non', () => {
-  for (let m = 1; m <= 11; m++) assert.equal(monthInScope(m, Y, 12, Y), true, 'mois ' + m);
-  assert.equal(monthInScope(12, Y, 12, Y), false);
+test('decembre : les 12 mois comptent', () => {
+  for (let m = 1; m <= 12; m++) assert.equal(monthInScope(m, Y, 12, Y), true, 'mois ' + m);
 });
 
 test('taches annuelles (month null) : jamais comptees, sauf en decembre', () => {

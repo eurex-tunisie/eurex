@@ -243,9 +243,16 @@ function exportScopeKeeps(scopeJson: any, exportStatus: any): boolean {
 function tnMonth(): number { return new Date(Date.now() + 3600000).getUTCMonth() + 1; }
 function tnYear(): number { return new Date(Date.now() + 3600000).getUTCFullYear(); }
 
-// Regle du cabinet : un avancement ne compte que les mois DEJA ECOULES.
-//   - en fevrier -> janvier seul
-//   - en mars    -> janvier + fevrier  (et ainsi de suite)
+// Regle du cabinet : un avancement ne compte que les mois ECOULES et le mois
+// EN COURS. Correctif du 01/01/2027 : l ancienne regle strictement « mois
+// ecoules » (month < curMonth) laissait janvier sans aucun mois comptable —
+// tous les compteurs du dashboard courant affichaient 0/0 (« 2027 ne calcule
+// pas ») alors que les dossiers avaient bien leurs taches.
+//   - en janvier -> janvier seul
+//   - en fevrier  -> janvier + fevrier
+//   - en mars     -> janvier + fevrier + mars  (et ainsi de suite)
+// Les mois non commences restent exclus : le denominateur ne contient jamais
+// de travail futur (d ou le risque d effondrement des pourcentages).
 // Les taches annuelles (month null : etats financiers, liasse fiscale, PV AGO,
 // RNE...) ne comptent qu'en decembre.
 // Un exercice dont l'annee est passee compte en entier : sinon un exercice
@@ -254,7 +261,7 @@ export function monthInScope(month: any, exercice: any, curMonth: number = tnMon
   const ex = Number(exercice);
   if (ex && ex < curYear) return true;
   if (month === null || month === undefined) return curMonth === 12;
-  return Number(month) < curMonth;
+  return Number(month) <= curMonth;
 }
 
 // Tache unique des dossiers ouverts sur un exercice passe (« ancien ») : simple
@@ -270,7 +277,7 @@ function ancientSql(alias: string): string {
 }
 
 // Avancement d'un dossier : seules les taches portees par le client entrent dans
-// le cache, et seulement celles des mois deja ecoules (monthInScope).
+// le cache, et seulement celles des mois ecoules ou en cours (monthInScope).
 async function orgRecalcProgress(db: any, dossierId: string) {
   const { results } = await db.prepare("SELECT t.status, t.export_scope, t.month, c.export_status, d.exercice FROM org_tasks t JOIN org_dossiers d ON t.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id WHERE t.dossier_id = ? AND t.hidden = 0 AND t.label != '" + ANCIENT_TASK_LABEL + "'").bind(dossierId).all();
   let total = 0, fait = 0;
@@ -435,8 +442,13 @@ async function rolloverExercices(env: Env, opts: { orgId: string; source: string
       await ensureAlertPack(env.DB, opts.orgId, dossierId);
       created.push({ id: dossierId, client_id: c.id, client_name: c.name, exercice: y });
     } catch (e: any) {
-      // Concurrence (index unique client_id + exercice) : un autre processus a deja cree le dossier
-      if (!String(e?.message || e).includes('UNIQUE')) throw e;
+      // Concurrence (index unique client_id + exercice) : un autre processus a
+      // deja cree le dossier. Le message est teste-insensible : D1/SQLite
+      // ecrit « UNIQUE constraint failed » mais PostgreSQL ecrit « duplicate
+      // key value violates unique constraint » — l ancien test sensible a la
+      // casse rejetait l erreur PG et ABANDONNAIT le passage au milieu
+      // (constate le 01/01/2027 : rattrapages paresseux repetes et lents).
+      if (!/unique|duplicate key/i.test(String(e?.message || e))) throw e;
     }
   }
   if (created.length > 0) await ensureAlertPack(env.DB, opts.orgId);
@@ -3698,8 +3710,9 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
       };
       // Filtre une tâche/échéance selon la portée export : voir exportScopeKeeps (portée module)
 
-      // Avancement des cartes dashboard : seuls les MOIS ECOULES entrent dans le calcul
-      // (mois en cours exclu — en février on ne compte que janvier, en mars janvier+février).
+      // Avancement des cartes dashboard : seuls les MOIS ECOULES et le mois EN
+      // COURS entrent dans le calcul (en fevrier -> janvier + fevrier ; en
+      // janvier -> janvier seul, sinon 0/0 — cf. correctif 01/01/2027).
       // Les tâches annuelles (sans mois) ne sont comptées qu'à fin d'année (décembre).
       // Voir monthInScope (portee module) : meme regle pour la Vue globale et le cache.
       const currentMonthTn = tnMonth();
@@ -6576,7 +6589,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
             totalTime += t.total_time || 0;
             // Tâche unique d'exercice ancien : heures comptées, avancement non
             if (t.label === ANCIENT_TASK_LABEL) continue;
-            // Avancement : seuls les mois deja ecoules comptent (voir monthInScope)
+            // Avancement : mois ecoules + mois en cours (voir monthInScope)
             if (!monthInScope(t.month, d.exercice, currentMonthTn, currentYearTn)) continue;
             s.total++; if (t.status === 'fait') s.fait++; else if (t.status === 'en_cours' || t.status === 'a_faire' || t.status === 'a_verifier') s.en_cours++; else if (t.status === 'bloque_client') s.bloque_client++;
           }
