@@ -53,7 +53,7 @@ export function detectAnomalies(text: string): Anomalie[] {
   }
 
   if (cssBaremeImprovise(text)) {
-    out.push({ code: 'css-bareme', detail: 'bareme/tranches propose pour la CSS (taux plat 0,5% sans tranches)' });
+    out.push({ code: 'css-bareme', detail: 'bareme/tranches propose pour la CSS (taux plat 1% sans tranches)' });
   }
 
   if (ligneNegatif(text)) {

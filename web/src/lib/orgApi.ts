@@ -693,7 +693,7 @@ export const orgApi = {
   getAuditLog: (dossierId: string) => req<OrgAuditEntry[]>(`/org/dossiers/${dossierId}/audit`),
 
   // Expert-only
-  getComptables: () => req<OrgComptable[]>('/org/comptables'),
+  getComptables: (exercice?: number | null) => req<OrgComptable[]>(`/org/comptables${exercice ? `?exercice=${exercice}` : ''}`),
   // Multi-AI (Parametres > IA) : statut, config et test des fournisseurs.
   // Reserves expert/manager cote serveur ; aucun secret n'est renvoye.
   getAIStatus: () => req<{

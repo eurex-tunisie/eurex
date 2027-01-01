@@ -246,7 +246,7 @@ export default function OrgDashboardExpert() {
   const fetchDashboard = async () => {
     const seq = ++fetchSeqRef.current;
     const results = await Promise.allSettled([
-      orgApi.getComptables().then(dashTeam),
+      orgApi.getComptables(exercice).then(dashTeam),
       orgApi.getAllDossiers(exercice),
       orgApi.getClients(),
       orgApi.getExercices(),
@@ -376,11 +376,13 @@ export default function OrgDashboardExpert() {
 
   // Presence en direct : rafraichit statut connecte + heures du jour toutes les 60s (pausé si onglet cache)
   useEffect(() => {
-    const tick = () => { if (!document.hidden) orgApi.getComptables().then(cs => setComptables(dashTeam(cs))).catch(() => {}); };
+    const tick = () => { if (!document.hidden) orgApi.getComptables(exercice).then(cs => setComptables(dashTeam(cs))).catch(() => {}); };
     const iv = setInterval(tick, 60000);
     document.addEventListener('visibilitychange', tick);
     return () => { clearInterval(iv); document.removeEventListener('visibilitychange', tick); };
-  }, []);
+    // [exercice] : le tick doit relire l'exercice AFFICHE, sinon les cartes
+    // reviennent a l'ancien exercice 60 s apres un changement de selecteur.
+  }, [exercice]);
 
   // Tâches à vérifier : indépendant du reste (un échec ne bloque pas le dashboard)
   useEffect(() => {

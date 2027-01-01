@@ -27,6 +27,6 @@ describe('dashTeam : le dropdown de création offre comptable + manager', () => 
 
 describe('getComptables : source unique du rôle effectif', () => {
   it('orgApi.getComptables lit /org/comptables (role = role_label || role côté API)', () => {
-    expect(orgApiSrc).toContain("getComptables: () => req<OrgComptable[]>('/org/comptables')");
+    expect(orgApiSrc).toContain("getComptables: (exercice?: number | null) => req<OrgComptable[]>(`/org/comptables${exercice ? `?exercice=${exercice}` : ''}`)");
   });
 });

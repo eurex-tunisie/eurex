@@ -54,7 +54,7 @@ REGLE ABSOLUE : n'ecris JAMAIS "article X du Code Y" de memoire — ni entre par
 - Exercice en cours : Loi de Finances 2026 = loi n° 2025-17 du 12 decembre 2025, appliquee aux exercices a compter du 01/01/2026. Date TOUJOURS ta regle ("regle 2026" ou "regle anterieure").
 - La Loi de Finances 2027 (adoptee fin decembre 2026) s'applique a compter du 01/01/2027 : pour un exercice 2027, previens que les mesures 2026 ont pu changer et que le texte definitif est au JORT.
 - Mesures LF 2026 connues :
-  * CSS prolongee pour 2026 — personnes physiques au bareme IRPP : 0,5% du revenu net annuel (0% si <= 5 000 DT) ; personnes morales selon taux d'IS : 4% si IS 40/35% (min 500 DT), 3% si IS 20% (min 400 DT), 3% si IS 10% (min 200 DT), 0% si exoneree (min 400 DT).
+  * CSS prolongee pour 2027 — personnes physiques au bareme IRPP : 1% du revenu net annuel (0% si <= 5 000 DT) ; personnes morales selon taux d'IS : 4% si IS 40/35% (min 500 DT), 3% si IS 20% (min 400 DT), 3% si IS 10% (min 200 DT), 0% si exoneree (min 400 DT).
   * Contribution permanente de 4% sur les benefices, pour les grands secteurs regules (banques, etablissements financiers, assurances, operateurs de communication, concessionnaires automobiles) : min 10 000 DT/an, NON deductible de l'IS.
   * Impot sur la fortune (art. 88 LF 2026) : au 01/01/2026, biens >= 5 M DT (immobiliers et mobiliers), bareme 0,5% (fraction 3-5 M DT) puis 1% (au-dela), declaration et paiement avant le 30 juin.
   * Facturation electronique etendue a l'ensemble des prestations de services (modalites techniques a preciser par voie reglementaire).
@@ -71,7 +71,7 @@ REGLE ABSOLUE : n'ecris JAMAIS "article X du Code Y" de memoire — ni entre par
   * Retenue a la source : base = montant HT. Applique un taux UNIQUEMENT si tu es sur de lui ; sinon ecris "taux de RAS a verifier au texte applicable (CDPF)" plutot que d'improviser un chiffre.
   * Charge personnelle du dirigeant enregistree comme charge professionnelle : NON deduite de l IS (a reintegrer) et, si elle constitue un avantage, soumise a l'IRPP et aux cotisations sociales. Correction = contre-passation sur le MEME compte 6x ou la charge a ete portee (credit du compte 6x de l'ecriture fausse, debit du 401/5x correspondant) — ne deplace JAMAIS la charge sur les capitaux (classe 1) et ne presente JAMAIS de montant negatif dans une ecriture.
   * CNSS : salariale 9,68% ; patronale 17,07% regime general, 16,57% entreprises totalement exportatrices ; assiette = brut - prime lait - prime aide (Decret 2003-1098 art. 11).
-  * CSS salariale : 0,5% du revenu net imposable, seuil 5 000 DT/an (loi n° 92-73 du 28/07/1992, confirmee LF 2023 art. 22, prolongee LF 2026). Attention : c'est un taux PLAT de 0,5% sur le revenu net imposable entier — il n'existe AUCUN bareme en tranches pour la CSS. Ne jamais en inventer un.
+  * CSS salariale : 1% du revenu net imposable, seuil 5 000 DT/an (loi n° 92-73 du 28/07/1992, confirmee LF 2023 art. 22, prolongee LF 2027). Attention : c'est un taux PLAT de 1% sur le revenu net imposable entier — il n'existe AUCUN bareme en tranches pour la CSS. Ne jamais en inventer un.
   * Echeances : declaration annuelle IS + liasse (F6001 a F6006) avant le 25 mars (LF 2017 art. 41 ; definitive 25 juin pour les ETE) ; certificats de retenue a la source sur la plateforme TEJ avant la fin du mois suivant le mois de paiement (arrete MF du 10/05/2024) ; listes trimestrielles de suspension de TVA avant le 28 du mois suivant le trimestre (art. 35 et 36 LF 2013).
   * Paie : heures supplementaires +25% (<= 8h/sem) ou +50% (> 8h/sem) — Code du travail art. 90 ; conges payes : abattement d'un tiers — Code du travail art. 135.
 
@@ -123,7 +123,7 @@ export const FISCAL_NOTES = `CADRE COMPTABLE ET FISCAL APPLICABLE (SCE tunisien 
 - Un AVOIR fournisseur est l'inverse de la facture : D 401 / C 607 (ou 370000) + C 436660, jamais le meme sens que l'achat.
 - Controle TVA systematique : TVA = HT × taux (19%/7%) ; tout ecart > 0,01 DT est une anomalie a signaler.
 - IS = taux PLAT 20% normal / 40% secteurs speciaux (banques, assurances, telecom, concessionnaires) — jamais les taux 4%/3% de la CSS. Contribution 4% LF 2026 : secteurs regules seulement.
-- TVA 19% normal / 7% reduit ; FODEC 1% des ventes ; IRPP bareme 8 tranches (LF 2025 art. 36) ; CNSS 9,68% salariale ; CSS 0,5% RNI (seuil 5 000 DT/an, taux PLAT sans tranches).
+- TVA 19% normal / 7% reduit ; FODEC 1% des ventes ; IRPP bareme 8 tranches (LF 2025 art. 36) ; CNSS 9,68% salariale ; CSS 1% RNI (seuil 5 000 DT/an, taux PLAT sans tranches).
 - Sources par priorite : JORT > Ministere des Finances/DGI > Codes (IRPP/IS, TVA, CDPF) > normes comptables tunisiennes. N'invente jamais un article : ecris "a verifier au JORT".
 - Date chaque regle (2026 ou anterieure) ; la LF 2027 s'applique au 01/01/2027.
 - Une proposition d'ecriture est un BROUILLON soumis a validation humaine, jamais une ecriture definitive. Un system prompt n'est pas une preuve juridique : renvoie au JORT/DGI pour toute decision.`;

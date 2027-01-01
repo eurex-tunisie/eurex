@@ -6270,6 +6270,13 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
       if (path === '/api/org/comptables' && method === 'GET') {
         const user = await verifyOrgToken(request);
         if (!user || !isSupervisor(user.role)) return json({ error: 'Réservé au rôle expert' }, 403);
+        // Exercice affiche (selecteur du dashboard expert) : quand il est
+        // fourni, les cartes comptables parlent de CET exercice seul — sinon
+        // le passage a 2026 (dossiers clotures) affichait 0 % partout parce
+        // que les requetes ne connaissaient que les dossiers en_cours (2027).
+        // Sans parametre (autres appelants), comportement historique inchange.
+        const exerciceRaw = Number(request.query.exercice);
+        const exercice = Number.isInteger(exerciceRaw) && exerciceRaw > 0 ? exerciceRaw : undefined;
         const { results } = await env.DB.prepare("SELECT id, full_name, email, is_active, created_at, last_seen_at, role, role_label, CASE WHEN ? THEN hourly_cost_cents ELSE NULL END AS hourly_cost_cents FROM org_users WHERE organization_id = ? AND role IN ('comptable','expert','manager') ORDER BY full_name").bind(isSupervisor(user.role) ? 1 : 0, user.organization_id).all();
         // Presence : derniere activite (< 3 min = connecte) + heures pointees du jour (journée locale TN = UTC+1)
         const { results: dayRows } = await env.DB.prepare("SELECT user_id, COALESCE(SUM(duration_seconds),0) AS secs FROM org_time_entries WHERE stopped_at IS NOT NULL AND started_at >= datetime('now','start of day','-60 minutes') GROUP BY user_id").all();
@@ -6298,7 +6305,13 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         // requetes concurrentes d'un isolat, d'ou des 503 "error code: 1102".
         const clientsByUid = new Map<string, any[]>();
         {
-          const { results: rows } = await env.DB.prepare("SELECT " + dossierComp() + " as uid, c.id, d.cached_progress, " + ancientSql('d') + " as is_ancient FROM org_clients c LEFT JOIN org_dossiers d ON d.client_id = c.id AND d.status = 'en_cours' WHERE c.organization_id = ? AND c.deleted_at IS NULL AND " + dossierComp() + " IS NOT NULL").bind(user.organization_id).all();
+          // Ordre des binds = ordre des ? dans le SQL : exercice (dans le ON
+          // du LEFT JOIN) AVANT organisation_id (dans le WHERE).
+          const binds: any[] = [];
+          const joinExercice = exercice !== undefined ? ' AND d.exercice = ?' : '';
+          if (exercice !== undefined) binds.push(exercice);
+          binds.push(user.organization_id);
+          const { results: rows } = await env.DB.prepare("SELECT " + dossierComp() + " as uid, c.id, d.cached_progress, " + ancientSql('d') + " as is_ancient FROM org_clients c LEFT JOIN org_dossiers d ON d.client_id = c.id" + (exercice !== undefined ? joinExercice : " AND d.status = 'en_cours'") + " WHERE c.organization_id = ? AND c.deleted_at IS NULL AND " + dossierComp() + " IS NOT NULL").bind(...binds).all();
           for (const r of rows as any[]) {
             const list = clientsByUid.get(r.uid);
             if (list) list.push(r); else clientsByUid.set(r.uid, [r]);
@@ -6306,7 +6319,9 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         }
         const tasksByUid = new Map<string, any[]>();
         {
-            const { results: rows } = await pgAll(env, "SELECT " + dossierComp() + " as uid, t.label, t.status, t.export_scope, t.month, t.due_date, c.export_status, d.exercice FROM org_tasks t JOIN org_dossiers d ON t.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id WHERE c.organization_id = ? AND c.deleted_at IS NULL AND " + dossierComp() + " IS NOT NULL AND d.status = 'en_cours' AND t.hidden = 0", user.organization_id);
+            const taskBinds: any[] = [user.organization_id];
+            if (exercice !== undefined) taskBinds.push(exercice);
+            const { results: rows } = await pgAll(env, "SELECT " + dossierComp() + " as uid, t.label, t.status, t.export_scope, t.month, t.due_date, c.export_status, d.exercice, d.status AS dossier_status FROM org_tasks t JOIN org_dossiers d ON t.dossier_id = d.id JOIN org_clients c ON d.client_id = c.id WHERE c.organization_id = ? AND c.deleted_at IS NULL AND " + dossierComp() + " IS NOT NULL" + (exercice !== undefined ? ' AND d.exercice = ?' : " AND d.status = 'en_cours'") + " AND t.hidden = 0", ...taskBinds);
           for (const r of rows as any[]) {
             const list = tasksByUid.get(r.uid);
             if (list) list.push(r); else tasksByUid.set(r.uid, [r]);
@@ -6340,7 +6355,9 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
             if (!exportScopeKeeps(t.export_scope, t.export_status)) continue;
             if (!inDashboardScope(t.month, t.exercice)) continue;
             s.total++; if (t.status === 'fait') s.fait++; else if (t.status === 'en_cours' || t.status === 'a_faire' || t.status === 'a_verifier') s.en_cours++; else if (t.status === 'bloque_client') s.bloque_client++;
-            if (t.status !== 'fait' && t.due_date && String(t.due_date).slice(0, 10) < today) s.overdue++;
+            // Retard : uniquement sur un dossier encore en cours — un exercice
+            // passe/cloture afficherait sinon des milliers de « retards » fantomes.
+            if (t.dossier_status === 'en_cours' && t.status !== 'fait' && t.due_date && String(t.due_date).slice(0, 10) < today) s.overdue++;
           }
           const runRow = runByUser.get(c.id);
           const runStart = parseUtc(runRow?.started_at);

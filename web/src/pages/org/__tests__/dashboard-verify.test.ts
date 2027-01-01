@@ -54,7 +54,7 @@ describe('carte comptable (dashboard expert)', () => {
   test('le manager est affiche comme les comptables (il a partout les droits d un expert)', () => {
     expect(expertPage).toContain("cs.filter(c => c.role === 'comptable' || c.role === 'manager')");
     expect(expertPage).not.toContain("cs.filter(c => c.role === 'comptable');");
-    expect(expertPage).toContain('orgApi.getComptables().then(dashTeam)');
+    expect(expertPage).toContain('orgApi.getComptables(exercice).then(dashTeam)');
   });
 });
 

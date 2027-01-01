@@ -543,7 +543,10 @@ export function calculateSalary(input: SalaryInput): SalaryResult {
   //     pour les employés à faible revenu (ex-employés janvier).
   //
   //     Résidu documenté (blocker CSS-2) : N/A — formule validée à 100%.
-  const css_salariale = Math.round(revenu_net_imposable * cfg().css * 1000) / 1000;
+  //     LF 2027 (loi n° 2026-22) : taux porté a 1% a compter du 01/01/2027.
+  //     Les bulletins 2026 gardent le taux valide par Sage (config, 0,5%).
+  const cssTaux = annee >= 2027 ? Math.max(cfg().css, 0.01) : cfg().css;
+  const css_salariale = Math.round(revenu_net_imposable * cssTaux * 1000) / 1000;
 
   // 14. Charges patronales (sur brut total incluant heures sup)
   // @verification — Calcul effectué à titre de contrôle croisé uniquement.

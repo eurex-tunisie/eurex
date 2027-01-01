@@ -283,11 +283,11 @@ describe('BEN SLIMANE — proratisation (3 absences juin)', () => {
 });
 
 // ============================================================================
-// 7. CSS — 0.5% × RNI (revenu net imposable)
+// 7. CSS — 0.5% × RNI avant 2027, 1% des 2027 (revenu net imposable)
 //    Formule validée sur 219 observations, median error = 0.000
 // ============================================================================
-describe('CSS — 0.5% × RNI', () => {
-  it('CSS = 0.5% × (imposable − frais_pro) pour AAMRI', () => {
+describe('CSS — 0.5% × RNI (2026)', () => {
+  it('CSS = 0.5% × (imposable − frais_pro) pour AAMRI (bulletin 2026)', () => {
     const r = calculateSalary({
       salaire_brut: 1346.001 + 4127.440,
       situation_fam: 'M', nombre_enfants: 0, sexe: 'H',

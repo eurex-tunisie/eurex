@@ -106,13 +106,18 @@ describe('IRPP — bareme annuel', () => {
 });
 
 // ============================================================================
-// 4. CSS — 0.5% revenu net imposable (seuil 5000 DT/an, LF 2023 art. 22)
+// 4. CSS — 0.5% revenu net imposable avant 2027, 1% des 2027 (loi n° 2026-22)
 // ============================================================================
-describe('CSS — 0.5% RNI, seuil 5000 DT/an', () => {
-  it('CSS = 0.5% de revenu_net_imposable quand annuel >= 5000', () => {
+describe('CSS — taux selon l annee du bulletin', () => {
+  it('2026 (defaut) : CSS = 0.5% de revenu_net_imposable', () => {
     const r = calculateSalary({ salaire_brut: 1000, situation_fam: 'C', nombre_enfants: 0 });
-    // RNI ~ 900, annuel ~ 10800 >= 5000 → CSS = 0.5% × RNI
+    // RNI ~ 900, annuel ~ 10800 >= 5000 → CSS = 0.5% × RNI (valide Sage 2026)
     expect(r.css_salariale).toBe(Math.round(r.revenu_net_imposable * 0.005 * 1000) / 1000);
+  });
+
+  it('2027 : CSS = 1% de revenu_net_imposable (LF 2027)', () => {
+    const r = calculateSalary({ salaire_brut: 1000, situation_fam: 'C', nombre_enfants: 0, annee: 2027 });
+    expect(r.css_salariale).toBe(Math.round(r.revenu_net_imposable * 0.01 * 1000) / 1000);
   });
 
   it('CSS appliquée même pour salaire bas (pas de seuil 5000)', () => {

@@ -32,6 +32,31 @@ test('/api/org/comptables : expose verify_counts et le chrono en cours', () => {
     'les heures du jour doivent utiliser la ligne du chrono (libelle + debut)');
 });
 
+test('/api/org/comptables : filtre par exercice quand ?exercice= est fourni', () => {
+  const start = idx("if (path === '/api/org/comptables' && method === 'GET')");
+  // La liste des utilisateurs doit bien etre chargee (requete restauree).
+  assert.ok(LINES.slice(start, start + 15).some(l => l.includes("FROM org_users WHERE organization_id = ? AND role IN ('comptable','expert','manager')")),
+    'la requete des utilisateurs ne doit pas disparaitre');
+  // Le parametre est lu et valide (entier > 0 ; 0 = « tous » cote selecteur).
+  assert.ok(SRC.includes('const exerciceRaw = Number(request.query.exercice);'));
+  assert.ok(SRC.includes('Number.isInteger(exerciceRaw) && exerciceRaw > 0'));
+  // cached_progress : exercice dans le ON du LEFT JOIN, AVANT le WHERE —
+  // donc son bind doit preceder organisation_id dans le tableau des binds.
+  const joinCond = idx("' AND d.exercice = ?'", start);
+  const whereOrg = idx("WHERE c.organization_id = ? AND c.deleted_at IS NULL AND ", start);
+  assert.ok(joinCond < whereOrg, 'le filtre exercice du LEFT JOIN precede le WHERE organisation');
+  const exBind = idx('binds.push(exercice);', start);
+  const orgBind = idx('binds.push(user.organization_id);', start);
+  assert.ok(exBind < orgBind, 'les binds suivent l ordre des ? dans le SQL');
+  // Sans exercice, le repli historique (en_cours seulement) reste en place.
+  assert.ok(SRC.includes(`(exercice !== undefined ? joinExercice : " AND d.status = 'en_cours'")`));
+  // Taches : meme filtre conditionnel, et le retard ne compte que sur un
+  // dossier en_cours (un exercice cloture ne doit pas afficher de retards).
+  assert.ok(SRC.includes("d.status AS dossier_status"));
+  assert.ok(SRC.includes("(exercice !== undefined ? ' AND d.exercice = ?' : \" AND d.status = 'en_cours'\")"));
+  assert.ok(SRC.includes("t.dossier_status === 'en_cours' && t.status !== 'fait'"));
+});
+
 test('/api/org/clients : expose verify_counts par client (dashboard comptable)', () => {
   assert.ok(SRC.includes('verify_counts: verifyCounts'),
     'le dashboard comptable derive son compteur des clients deja charges');

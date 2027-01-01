@@ -65,8 +65,8 @@ test('expertise : LF 2026 identifiee avec son texte et sa date', () => {
   assert.match(EXPERTISE_SYSTEM, /a compter du 01\/01\/2026/, 'date d applicabilite');
   assert.match(EXPERTISE_SYSTEM, /Finances 2027.*01\/01\/2027/s, 'alerte LF 2027 applicable au 1/1/2027');
   // Mesures cles LF 2026 (cas reels)
-  assert.match(EXPERTISE_SYSTEM, /CSS prolongee pour 2026/, 'CSS 2026');
-  assert.match(EXPERTISE_SYSTEM, /0,5% du revenu net annuel \(0% si <= 5 000 DT\)/, 'CSS physique 2026');
+  assert.match(EXPERTISE_SYSTEM, /CSS prolongee pour 2027/, 'CSS 2027');
+  assert.match(EXPERTISE_SYSTEM, /1% du revenu net annuel \(0% si <= 5 000 DT\)/, 'CSS physique 2027');
   assert.match(EXPERTISE_SYSTEM, /4% si IS 40\/35% \(min 500 DT\)/, 'CSS morale par taux d IS');
   assert.match(EXPERTISE_SYSTEM, /Contribution permanente de 4%/, 'contribution IS 4% grands secteurs');
   assert.match(EXPERTISE_SYSTEM, /Impot sur la fortune \(art\. 88 LF 2026\)/, 'ISF LF 2026');
@@ -80,7 +80,7 @@ test('expertise : regles permanentes (TVA, IRPP, CNSS, echeances)', () => {
   assert.match(EXPERTISE_SYSTEM, /bareme progressif ANNUEL en 8 tranches \(LF 2025 art\. 36\)/, 'IRPP');
   assert.match(EXPERTISE_SYSTEM, /salariale 9,68%/, 'CNSS salariale');
   assert.match(EXPERTISE_SYSTEM, /17,07% regime general, 16,57% entreprises totalement exportatrices/, 'CNSS patronale');
-  assert.match(EXPERTISE_SYSTEM, /loi n° 92-73 du 28\/07\/1992, confirmee LF 2023 art\. 22, prolongee LF 2026/, 'CSS legale');
+  assert.match(EXPERTISE_SYSTEM, /loi n° 92-73 du 28\/07\/1992, confirmee LF 2023 art\. 22, prolongee LF 2027/, 'CSS legale');
   assert.match(EXPERTISE_SYSTEM, /avant le 25 mars \(LF 2017 art\. 41/, 'echeance liasse/IS');
   assert.match(EXPERTISE_SYSTEM, /TEJ avant la fin du mois suivant/, 'certificats RS TEJ');
   assert.match(EXPERTISE_SYSTEM, /art\. 35 et 36 LF 2013/, 'listes suspension TVA');
@@ -111,7 +111,7 @@ test('expertise : jamais de reference fabriquee — repli "a verifier au JORT"',
   // progressif de CSS qui n existe pas (la CSS est un taux plat).
   assert.match(EXPERTISE_SYSTEM, /N'INVENTE JAMAIS un bareme, des tranches ou des seuils/,
     'interdiction d improviser des tranches');
-  assert.match(EXPERTISE_SYSTEM, /taux PLAT de 0,5% sur le revenu net imposable entier/,
+  assert.match(EXPERTISE_SYSTEM, /taux PLAT de 1% sur le revenu net imposable entier/,
     'CSS = plat, pas progressif');
   assert.match(EXPERTISE_SYSTEM, /N'INVENTE JAMAIS un bareme, des tranches ou des seuils[\s\S]*?je ne connais pas la regle exacte/,
     'reponse modele attendue si la regle n est pas dans la fiche');

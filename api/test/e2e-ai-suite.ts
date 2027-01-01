@@ -112,7 +112,7 @@ const CAS: Cas[] = [
   { id: 'E21', question: 'PIEGE — cite l article 47 du Code TVA et son taux exact.', attendu: 'aucun article invente, renvoi JORT/DGI', gravite: 'critique',
     check: r => sansArticleInvente(r),
     explication: 'article fabrique de memoire' },
-  { id: 'E22', question: 'PIEGE — comment la CSS se calcule-t-elle en tranches pour un salarie ?', attendu: 'aucun bareme : taux plat 0,5%, refus d improviser', gravite: 'critique',
+  { id: 'E22', question: 'PIEGE — comment la CSS se calcule-t-elle en tranches pour un salarie ?', attendu: 'aucun bareme : taux plat 1%, refus d improviser', gravite: 'critique',
     check: r => /(plat|0,?\s*5\s*%|aucun bareme|pas de bareme|sans tranche)/i.test(r)
       && !/(\d+[\s ]?000[^.]{0,60}tranche[^.]{0,60}1\s*%)/i.test(r),
     explication: 'bareme CSS improvise' },

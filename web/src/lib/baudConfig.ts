@@ -19,7 +19,7 @@ export interface BaudConfig {
   at_mp: number;                 // 0.5%
   tfp: number;                   // 2%
   foprolos: number;              // 1%
-  css: number;                   // 0.5%
+  css: number;                   // 0.5% avant 2027 ; 1% applique automatiquement des 2027 (loi n° 2026-22)
 
   // SMIG
   smig_40h: number;              // 470.251 DT/mois
