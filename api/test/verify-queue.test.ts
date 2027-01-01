@@ -38,7 +38,7 @@ test('/api/org/comptables : filtre par exercice quand ?exercice= est fourni', ()
   assert.ok(LINES.slice(start, start + 15).some(l => l.includes("FROM org_users WHERE organization_id = ? AND role IN ('comptable','expert','manager')")),
     'la requete des utilisateurs ne doit pas disparaitre');
   // Le parametre est lu et valide (entier > 0 ; 0 = « tous » cote selecteur).
-  assert.ok(SRC.includes('const exerciceRaw = Number(request.query.exercice);'));
+  assert.ok(SRC.includes("const exerciceRaw = Number(new URL(request.url).searchParams.get('exercice'));"));
   assert.ok(SRC.includes('Number.isInteger(exerciceRaw) && exerciceRaw > 0'));
   // cached_progress : exercice dans le ON du LEFT JOIN, AVANT le WHERE —
   // donc son bind doit preceder organisation_id dans le tableau des binds.

@@ -6275,7 +6275,7 @@ JSON: {"verdict":"OK/ERREUR","score":0-100,"checks":[{"piece":"...","type":"FAC/
         // le passage a 2026 (dossiers clotures) affichait 0 % partout parce
         // que les requetes ne connaissaient que les dossiers en_cours (2027).
         // Sans parametre (autres appelants), comportement historique inchange.
-        const exerciceRaw = Number(request.query.exercice);
+        const exerciceRaw = Number(new URL(request.url).searchParams.get('exercice'));
         const exercice = Number.isInteger(exerciceRaw) && exerciceRaw > 0 ? exerciceRaw : undefined;
         const { results } = await env.DB.prepare("SELECT id, full_name, email, is_active, created_at, last_seen_at, role, role_label, CASE WHEN ? THEN hourly_cost_cents ELSE NULL END AS hourly_cost_cents FROM org_users WHERE organization_id = ? AND role IN ('comptable','expert','manager') ORDER BY full_name").bind(isSupervisor(user.role) ? 1 : 0, user.organization_id).all();
         // Presence : derniere activite (< 3 min = connecte) + heures pointees du jour (journée locale TN = UTC+1)
